@@ -1,0 +1,14 @@
+rules_version = '2';
+// Cada viaje vive en trips/{id}. El id es una clave aleatoria de 22 caracteres que solo
+// conoce quien tiene el enlace del viaje: no se puede listar ni adivinar.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /trips/{tripId} {
+      allow get, create, update, delete: if tripId.size() >= 20;
+      allow list: if false;
+      match /{kind}/{itemId} {
+        allow read, write: if tripId.size() >= 20 && kind in ['stops', 'exps', 'todos', 'photos', 'full'];
+      }
+    }
+  }
+}

@@ -41,7 +41,7 @@ Una app web para organizar el estudio de universitarios y opositores, de cualqui
   - Huella o Face ID, cambiar PIN y borrar el perfil.
   - Copia de seguridad (.json) y restaurarla. Al restaurar, la app comprueba cada dato y descarta lo que no es válido, por si el archivo está dañado o viene de otra persona.
   - Exportar al calendario (.ics), con avisos el día antes de cada examen y 15 minutos antes de cada sesión.
-- **Sin conexión:** la app abre sin internet y los cambios se envían al volver. Para entrar por primera vez en un dispositivo hace falta conexión.
+- **Sin conexión:** la app abre sin internet y los cambios se envían al volver. Hace falta conexión para entrar por primera vez en un dispositivo y después de pulsar **Salir**; si la app solo se bloqueó por inactividad, se puede volver a entrar sin conexión.
 
 ## Puesta en marcha (unos 20 minutos, gratis)
 

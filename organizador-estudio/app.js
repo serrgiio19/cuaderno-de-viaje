@@ -201,7 +201,7 @@ function renderLock(msg) {
     <p class="mut sm">Pídeselo a quien ha montado la app para vuestro grupo, o abre el enlace de invitación que te haya pasado.</p>
     <label for="gcode">Código<input id="gcode" autocomplete="off" autocapitalize="none" spellcheck="false" required value="${esc(LK.gtry || '')}"></label>
     <p class="err" id="grperr" role="alert">${esc(msg || '')}</p>
-    <div class="acts"><button class="btn pri" id="grpok">Entrar en el grupo</button></div></form>`;
+    <div class="acts"><button class="btn pri" id="grpok">Entrar en el grupo</button>${LK.prevG ? `<button type="button" class="btn" data-a="backgrp">Volver a ${esc(LK.prevG)}</button>` : ''}</div></form>`;
   else if (!P.ready) body = '<p class="lkmsg">Conectando…</p>';
   else if (LK.mode === 'pin' && LK.pick) {
     const p = LK.pick, pk = hasPasskey(p.id);
@@ -227,13 +227,25 @@ function renderLock(msg) {
 }
 // Entrar en un grupo y ver sus perfiles
 const cleanCode = c => String(c || '').trim().toLowerCase();
-async function joinGroup(code, trusted) {
+// Un código nuevo se comprueba antes de entrar. El guardado en este dispositivo se usa al momento (también sin
+// conexión) y se comprueba por detrás: si el grupo ya no existe, se vuelve a pedir el código.
+function useGroup(code) { G = code; lsSet(GK, code); LK.mode = 'list'; LK.pick = null; B.setGroup(code); watchP(); }
+async function joinGroup(code) {
   code = cleanCode(code);
-  if (!/^[a-z0-9-]{6,40}$/.test(code)) { G = null; renderLock('El código tiene de 6 a 40 letras sin tildes, números o guiones.'); return; }
+  if (!/^[a-z0-9-]{6,40}$/.test(code)) { renderLock('El código tiene de 6 a 40 letras sin tildes, números o guiones.'); return false; }
   LK.gtry = code; $('#grpok') && ($('#grpok').textContent = 'Comprobando…', $('#grpok').disabled = true);
-  try { await B.useGroup(code, trusted); }
-  catch (e) { G = null; if (!trusted) lsSet(GK, ''); renderLock(errMsg(e)); return; }
-  G = code; lsSet(GK, code); LK.mode = 'list'; LK.pick = null; watchP();
+  try { await B.checkGroup(code); }
+  catch (e) { renderLock(errMsg(e)); return false; }
+  useGroup(code); return true;
+}
+function resumeGroup(code) {
+  useGroup(code);
+  B.checkGroup(code).catch(e => {
+    if (e.code !== 'nogroup' || G !== code) return;
+    if (P.cur) lock('', true);
+    try { P.unsubP?.(); } catch {} P.unsubP = null; G = null; LK.gtry = ''; lsSet(GK, '');
+    renderLock('El grupo «' + code + '» ya no existe. Pide el código nuevo a quien ha montado la app.');
+  });
 }
 let slowP;
 function watchP() {
@@ -824,7 +836,9 @@ const A = {
   newprof: () => { LK.mode = 'new'; renderLock(); },
   pkin: pkUnlock,
   lock: () => lock('', true),
-  nogrp() { try { P.unsubP?.(); } catch {} P.unsubP = null; clearTimeout(slowP); G = null; LK.gtry = ''; lsSet(GK, ''); P.list = []; renderLock(); },
+  // Cambiar de grupo: el código anterior se guarda hasta que se entra en otro, por si se quiere volver
+  nogrp() { try { P.unsubP?.(); } catch {} P.unsubP = null; clearTimeout(slowP); LK.prevG = G; G = null; LK.gtry = ''; P.list = []; renderLock(); },
+  backgrp() { if (LK.prevG) useGroup(LK.prevG); },
   upd: () => location.reload(),
   async invite() {
     const url = location.origin + location.pathname + '#g=' + encodeURIComponent(G);
@@ -1009,7 +1023,7 @@ const A = {
     P.own = true;
     try { P.unsub?.(); P.unsub = null; await B.deleteProfile(s, ids); }
     catch (e) { P.own = false; toast('No se ha podido borrar todo: ' + errMsg(e)); return; }
-    removePasskey(s.p.id); try { localStorage.removeItem(tKey()); } catch {}
+    removePasskey(s.p.id); try { localStorage.removeItem(tKey()); localStorage.removeItem(triesKey(s.p.id)); } catch {}
     P.list = P.list.filter(x => x.id !== s.p.id); lock('', true); toast('Perfil borrado');
   },
   async wipe() {
@@ -1036,7 +1050,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => {
   const id = e.target.id;
   if (id === 'fpin') { e.preventDefault(); doUnlock($('#pin').value); }
-  else if (id === 'fgrp') { e.preventDefault(); joinGroup($('#gcode').value, false); }
+  else if (id === 'fgrp') { e.preventDefault(); joinGroup($('#gcode').value).then(ok => { if (ok) LK.prevG = null; }); }
   else if (id === 'fnew') { e.preventDefault(); doCreate(); }
   else if (id === 'fcards') {
     e.preventDefault(); const tid = e.target.dataset.tid, t = S.docs[tid]; if (!t) return;
@@ -1084,8 +1098,11 @@ $('#study').addEventListener('close', () => render(true));
     B = await openStore();
     if (!B.needsGroup) { watchP(); return; }
     const saved = lsGet(GK);
-    if (inv && cleanCode(inv) !== saved) joinGroup(inv, false);
-    else if (saved) joinGroup(saved, true);
+    if (inv && cleanCode(inv) !== saved) {
+      // Un enlace equivocado no borra el grupo que ya tenías: se vuelve a él y se avisa
+      if (!await joinGroup(inv) && saved) { const why = $('#grperr')?.textContent; resumeGroup(saved); toast('El enlace de invitación no ha funcionado: ' + (why ? why[0].toLowerCase() + why.slice(1) : 'el código no es válido.') + ' Sigues en tu grupo.'); }
+    }
+    else if (saved) resumeGroup(saved);
     else renderLock();
   } catch (e) {
     $('#lock').innerHTML = `<div class="lk"><h1>Plan de estudio</h1><p class="err">${esc(e.message || 'No se ha podido abrir la app.')}</p></div>`;

@@ -67,7 +67,8 @@ function localStore() {
   return {
     kind: 'local',
     needsGroup: false,
-    async useGroup() {},
+    async checkGroup() {},
+    setGroup() {},
     async signOut() {},
     watchProfiles(cb) { pSubs.add(cb); cb(Object.values(read().p), false); return () => pSubs.delete(cb); },
     async createProfile({ name, color, pin }) {
@@ -129,9 +130,10 @@ async function cloudStore(cfg) {
     if (/operation-not-allowed|configuration-not-found|admin-restricted/.test(c)) return new StoreError('setup', 'Falta activar «Correo electrónico/contraseña» en Firebase Authentication.');
     return new StoreError('other', e?.message);
   };
+  // Con conexión siempre se vuelve a entrar en la cuenta: si el PIN se cambió en otro dispositivo, la sesión
+  // guardada aquí ya no vale (Firebase la anula) y daría errores al leer o guardar. Sin conexión, sirve la guardada.
   async function signInAs(p, authPw) {
-    if (auth.currentUser?.uid === p.id) return;
-    if (!navigator.onLine) throw new StoreError('offline');
+    if (!navigator.onLine) { if (auth.currentUser?.uid === p.id) return; throw new StoreError('offline'); }
     try { await A.signInWithEmailAndPassword(auth, email(p), authPw); } catch (e) { throw mapAuth(e); }
   }
   async function readKey(uid) {
@@ -144,19 +146,19 @@ async function cloudStore(cfg) {
   return {
     kind: 'cloud',
     needsGroup: true,
-    // Comprueba que el grupo existe (lo crea quien monta la app, en la consola de Firebase).
-    // trusted: el código ya se comprobó otro día en este dispositivo, así que sin conexión se acepta.
-    async useGroup(code, trusted) {
+    // Comprueba en el servidor que el grupo existe (lo crea quien monta la app, en la consola de Firebase)
+    async checkGroup(code) {
+      if (!navigator.onLine) throw new StoreError('offline');
       let snap;
-      try { snap = await withTimeout(F.getDoc(F.doc(db, 'grupos', code)), 10000); }
+      try { snap = await withTimeout(F.getDocFromServer(F.doc(db, 'grupos', code)), 10000); }
       catch (e) {
         if (/permission/i.test(e?.code || '')) throw new StoreError('rules', 'Firebase no deja leer el grupo. Revisa que has publicado las reglas de firestore.rules.');
-        if (trusted) { grp = code; return; }
-        throw new StoreError('offline', 'Sin conexión: para entrar en un grupo la primera vez hace falta internet.');
+        throw new StoreError('offline');
       }
       if (!snap.exists()) throw new StoreError('nogroup');
-      grp = code;
     },
+    // Usa un grupo ya comprobado (sin esperar a la red: así abre al momento aunque no haya conexión)
+    setGroup(code) { grp = code; },
     watchProfiles(cb, onErr) {
       unP?.();
       unP = F.onSnapshot(F.collection(db, 'grupos', grp, 'perfiles'), { includeMetadataChanges: true },

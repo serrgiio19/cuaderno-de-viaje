@@ -34,12 +34,15 @@ const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('
 
 /* ---------- estado ---------- */
 let B = null;
-const P = { list: [], ready: false, cur: null, unsub: null };
-const LK = { mode: 'list', pick: null, fails: 0, until: 0, busy: false };
+const P = { list: [], ready: false, cur: null, unsub: null, own: false };
+const GK = 'plan-estudio-grupo';
+let G = null; // código del grupo (solo con Firebase)
+const LK = { mode: 'list', pick: null, busy: false, gtry: '' };
 const S = { docs: {}, demo: false, touched: false, loaded: false, view: 'hoy', filter: '', calM: today().slice(0, 7), sel: today(), day: today(), showBlocks: lsGet('pde-bloques') !== '0' };
 const pend = {};
 const list = k => Object.values(S.docs).filter(d => d.kind === k);
 const DEF = { mode: 'uni', goal: 20, focus: 25, brk: 5, longBrk: 15, every: 4, lockMin: 10, notify: false, lastBackup: null };
+const RANGE = { goal: [1, 100], focus: [5, 120], brk: [1, 60], longBrk: [1, 90], every: [2, 10] };
 const set = () => ({ ...DEF, ...(S.docs.settings || {}) });
 const Lb = () => set().mode === 'opo' ? { s: 'bloque', S: 'Bloque', SS: 'Bloques', nS: 'Nuevo bloque' } : { s: 'asignatura', S: 'Asignatura', SS: 'Asignaturas', nS: 'Nueva asignatura' };
 const subj = id => S.docs[id] && S.docs[id].kind === 'subj' ? S.docs[id] : null;
@@ -60,10 +63,42 @@ function weakness(t) {
   return (t.hard || 0) + (avg == null ? 0 : avg < 5 ? 2 : avg < 6.5 ? 1 : 0);
 }
 const weakTopics = () => topics().map(t => [t, weakness(t)]).filter(x => x[1] >= 2).sort((a, b) => b[1] - a[1]).map(x => x[0]);
-const eventOn = (e, d) => e.date === d || (e.repeat === 'weekly' && d > e.date && (!e.until || d <= e.until) && dow(d) === dow(e.date));
+const eventOn = (e, d) => (e.date === d || (e.repeat === 'weekly' && d > e.date && (!e.until || d <= e.until) && dow(d) === dow(e.date))) && !(e.skip || []).includes(d);
 function plannedMin(d) {
   return list('block').filter(b => +b.day === dow(d)).reduce((a, b) => a + (+b.min || 0), 0)
     + list('event').filter(e => e.type === 'estudio' && eventOn(e, d)).reduce((a, e) => a + (+e.min || 0), 0);
+}
+
+/* ---------- limpiar lo que llega de una copia ----------
+   Una copia puede venir de otra persona o estar dañada: solo se aceptan los campos conocidos, con su tipo. */
+const IDRX = /^[a-z0-9_-]{1,40}$/i;
+const cStr = (v, n = 500) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, n);
+const cNum = (v, lo, hi) => { const n = typeof v === 'number' ? v : typeof v === 'string' ? num(v) : null; return n == null || !Number.isFinite(n) ? null : Math.min(hi, Math.max(lo, n)); };
+const cInt = (v, lo, hi, d) => { const n = cNum(v, lo, hi); return n == null ? d : Math.round(n); };
+const cDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(pd(v)) ? v : null;
+const cTime = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '';
+const cRef = v => typeof v === 'string' && IDRX.test(v) ? v : '';
+const cCol = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : COLS[0][0];
+const cOne = (v, opts, d) => opts.includes(v) ? v : d;
+function cleanDoc(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.id !== 'string' || !IDRX.test(o.id) || o.id === '_key') return null;
+  const id = o.id, k = o.kind;
+  switch (k) {
+    case 'settings': return id !== 'settings' ? null : { id, kind: k, mode: cOne(o.mode, ['uni', 'opo'], 'uni'), goal: cInt(o.goal, 1, 100, DEF.goal), focus: cInt(o.focus, 5, 120, DEF.focus), brk: cInt(o.brk, 1, 60, DEF.brk), longBrk: cInt(o.longBrk, 1, 90, DEF.longBrk), every: cInt(o.every, 2, 10, DEF.every), lockMin: cOne(o.lockMin, [0, 5, 10, 15, 30], DEF.lockMin), notify: o.notify === true, lastBackup: cDate(o.lastBackup), created: cDate(o.created), nagUntil: cDate(o.nagUntil) };
+    case 'subj': return { id, kind: k, name: cStr(o.name, 80) || 'Sin nombre', color: cCol(o.color), order: cInt(o.order, 0, 9999, 0), credits: cNum(o.credits, 0, 100), target: cNum(o.target, 0, 10) ?? 5,
+      comps: Array.isArray(o.comps) ? o.comps.filter(c => c && typeof c === 'object').slice(0, 30).map(c => ({ id: cRef(c.id) || rid(6), name: cStr(c.name, 60), weight: cNum(c.weight, 0, 100), grade: cNum(c.grade, 0, 10), min: cNum(c.min, 0, 10) })) : [] };
+    case 'topic': { const n = cNum(o.num, 0, 9999); return { id, kind: k, subj: cRef(o.subj), num: n == null ? null : Math.round(n), name: cStr(o.name, 200) || 'Tema', status: cInt(o.status, 0, 3, 0), reviews: cInt(o.reviews, 0, 9999, 0), step: cInt(o.step, 0, INT.length - 1, 0), hard: cInt(o.hard, 0, 9999, 0), last: cDate(o.last), next: cDate(o.next), note: cStr(o.note, 5000) }; }
+    case 'sess': return !cDate(o.date) ? null : { id, kind: k, date: o.date, min: cInt(o.min, 1, 1440, 1), subj: cRef(o.subj), topic: cRef(o.topic), note: cStr(o.note, 500), ts: cNum(o.ts, 0, 1e14) || pd(o.date).getTime() };
+    case 'exam': return !cDate(o.date) ? null : { id, kind: k, name: cStr(o.name, 200) || 'Examen', date: o.date, time: cTime(o.time), subj: cRef(o.subj) };
+    case 'task': return { id, kind: k, text: cStr(o.text, 500) || 'Tarea', due: cDate(o.due), subj: cRef(o.subj), done: o.done === true };
+    case 'event': return !cDate(o.date) ? null : { id, kind: k, type: cOne(o.type, ['estudio', 'fecha'], 'fecha'), title: cStr(o.title, 200), date: o.date, time: cTime(o.time), min: cInt(o.min, 0, 1440, 60), subj: cRef(o.subj), repeat: cOne(o.repeat, ['', 'weekly'], ''), until: cDate(o.until), plan: cRef(o.plan), note: cStr(o.note, 5000),
+      topics: Array.isArray(o.topics) ? o.topics.map(cRef).filter(Boolean).slice(0, 200) : [], skip: Array.isArray(o.skip) ? o.skip.map(cDate).filter(Boolean).slice(0, 500) : [] };
+    case 'block': return { id, kind: k, day: cInt(o.day, 0, 6, 0), start: cTime(o.start) || '17:00', min: cInt(o.min, 5, 1440, 60), subj: cRef(o.subj), note: cStr(o.note, 300) };
+    case 'test': { if (!cDate(o.date)) return null; const n = cInt(o.n, 1, 10000, 1), ok = cInt(o.ok, 0, n, 0), ko = cInt(o.ko, 0, n - ok, 0);
+      return { id, kind: k, title: cStr(o.title, 200) || 'Test', date: o.date, topic: cRef(o.topic), subj: cRef(o.subj), n, ok, ko, pen: cOne(o.pen, PEN.map(x => x[0]), 'p0') }; }
+    case 'card': return { id, kind: k, topic: cRef(o.topic), subj: cRef(o.subj), q: cStr(o.q, 2000) || '?', a: cStr(o.a, 5000), step: cInt(o.step, 0, INT.length - 1, 0), reviews: cInt(o.reviews, 0, 9999, 0), next: cDate(o.next) };
+    default: return null;
+  }
 }
 
 /* ---------- guardar ---------- */
@@ -148,7 +183,8 @@ function demo(mode) {
 /* ---------- pantalla de entrada ---------- */
 const ERR = {
   pin: 'PIN incorrecto.', wait: 'Demasiados intentos. Espera unos minutos y vuelve a probar.',
-  offline: 'Sin conexión. Para entrar por primera vez en este dispositivo hace falta internet.',
+  offline: 'Sin conexión: para entrar hace falta internet.',
+  nogroup: 'No hay ningún grupo con ese código. Revísalo o pídeselo a quien ha montado la app.',
   nokey: 'No se encuentran los datos de este perfil.', noprf: 'Este dispositivo no permite usar la huella en apps web. Entra con tu PIN.',
   pkstale: 'La huella ya no vale porque cambiaste el PIN. Entra con el PIN y actívala otra vez en Ajustes.', nopk: 'Activa la huella en Ajustes después de entrar con el PIN.',
 };
@@ -157,9 +193,16 @@ const avatar = p => `<span class="av" style="--c:${esc(p.color)}">${esc((p.name 
 function renderLock(msg) {
   $('#app').hidden = true; const el = $('#lock'); el.hidden = false;
   const local = B?.kind === 'local';
-  const note = !B ? '' : local ? 'Modo local: los perfiles se guardan cifrados solo en este dispositivo.' : 'Cada estudiante entra con su propia cuenta. Sus datos van cifrados con su PIN: nadie más puede leerlos ni cambiarlos. Si se olvida el PIN no se pueden recuperar.';
+  const note = !B ? '' : local ? 'Modo local: los perfiles se guardan cifrados solo en este dispositivo.' : 'Cada estudiante entra con su propia cuenta. Sus datos van cifrados con su PIN: nadie más puede leerlos ni cambiarlos. Si se olvida el PIN no se pueden recuperar.'
+    + (G && LK.mode === 'list' ? ` Grupo: <b>${esc(G)}</b> · <button class="lnk" data-a="nogrp">Cambiar de grupo</button>` : '');
   let body = '';
-  if (!B || !P.ready) body = '<p class="lkmsg">Conectando…</p>';
+  if (!B) body = '<p class="lkmsg">Conectando…</p>';
+  else if (B.needsGroup && !G) body = `<form class="lkf" id="fgrp"><h2>Código del grupo</h2>
+    <p class="mut sm">Pídeselo a quien ha montado la app para vuestro grupo, o abre el enlace de invitación que te haya pasado.</p>
+    <label for="gcode">Código<input id="gcode" autocomplete="off" autocapitalize="none" spellcheck="false" required value="${esc(LK.gtry || '')}"></label>
+    <p class="err" id="grperr" role="alert">${esc(msg || '')}</p>
+    <div class="acts"><button class="btn pri" id="grpok">Entrar en el grupo</button></div></form>`;
+  else if (!P.ready) body = '<p class="lkmsg">Conectando…</p>';
   else if (LK.mode === 'pin' && LK.pick) {
     const p = LK.pick, pk = hasPasskey(p.id);
     body = `<form class="lkf" id="fpin"><div class="acts">${avatar(p)}<h2>Hola, ${esc(p.name)}</h2></div>
@@ -179,17 +222,55 @@ function renderLock(msg) {
   } else {
     body = `<div class="profs">${P.list.map(p => `<button class="prof" data-a="pick" data-id="${esc(p.id)}">${avatar(p)}<span>${esc(p.name)}</span></button>`).join('')}<button class="prof add" data-a="newprof"><span class="av">+</span><span>Nuevo estudiante</span></button></div>${msg ? `<p class="err lkmsg">${esc(msg)}</p>` : ''}`;
   }
-  el.innerHTML = `<div class="lk"><h1>Plan de estudio</h1><p>${B && P.list.length && LK.mode === 'list' ? '¿Quién va a estudiar? Elige tu perfil y entra.' : 'Tu temario, tus repasos, tu calendario y tus horas de estudio, en un perfil protegido para cada estudiante.'}</p>${body}${note ? `<p class="note">${note}</p>` : ''}</div>`;
+  el.innerHTML = `<div class="lk"><h1>Plan de estudio</h1><p>${B && P.ready && P.list.length && LK.mode === 'list' ? '¿Quién va a estudiar? Elige tu perfil y entra.' : 'Tu temario, tus repasos, tu calendario y tus horas de estudio, en un perfil protegido para cada estudiante.'}</p>${body}${note ? `<p class="note">${note}</p>` : ''}</div>`;
   if (LK.mode === 'pin') $('#pin')?.focus();
 }
+// Entrar en un grupo y ver sus perfiles
+const cleanCode = c => String(c || '').trim().toLowerCase();
+async function joinGroup(code, trusted) {
+  code = cleanCode(code);
+  if (!/^[a-z0-9-]{6,40}$/.test(code)) { G = null; renderLock('El código tiene de 6 a 40 letras sin tildes, números o guiones.'); return; }
+  LK.gtry = code; $('#grpok') && ($('#grpok').textContent = 'Comprobando…', $('#grpok').disabled = true);
+  try { await B.useGroup(code, trusted); }
+  catch (e) { G = null; if (!trusted) lsSet(GK, ''); renderLock(errMsg(e)); return; }
+  G = code; lsSet(GK, code); LK.mode = 'list'; LK.pick = null; watchP();
+}
+let slowP;
+function watchP() {
+  P.ready = false; P.list = []; renderLock();
+  let ready = false; clearTimeout(slowP); slowP = setTimeout(() => { if (!ready) { P.ready = true; renderLock('Sin conexión: no se pueden cargar los perfiles. Revisa internet.'); } }, 10000);
+  try { P.unsubP?.(); } catch {}
+  P.unsubP = B.watchProfiles((v, fromCache) => {
+    if (fromCache && !v.length && !ready) return; // esperando al servidor
+    ready = true; clearTimeout(slowP); P.ready = true;
+    P.list = v.sort((a, c) => (a.created || 0) - (c.created || 0));
+    if (LK.pick) LK.pick = findP(LK.pick.id) || null;
+    if (P.cur) {
+      const me = findP(P.cur.p.id);
+      if (!P.own) {
+        // El PIN se ha cambiado o el perfil se ha borrado en otro dispositivo: aquí ya no vale la sesión
+        if (me && me.salt !== P.cur.p.salt) { lock('Tu PIN se ha cambiado en otro dispositivo. Entra con el PIN nuevo.', true); return; }
+        if (!me && !fromCache) { lock('Este perfil se ha borrado desde otro dispositivo.', true); return; }
+      }
+      if (me) P.cur.p = { ...P.cur.p, ...me };
+      return;
+    }
+    const typing = [...document.querySelectorAll('#lock input')].some(i => i.type !== 'radio' && i.value);
+    if (!LK.busy && !typing) renderLock();
+  }, () => { P.ready = true; renderLock('No se pueden leer los perfiles. ¿Has publicado las reglas de firestore.rules?'); });
+}
+// Intentos fallidos por perfil, guardados en el dispositivo: recargar la página no los borra
+const triesKey = pid => 'plan-estudio-intentos-' + pid;
+const getTries = pid => { try { return JSON.parse(lsGet(triesKey(pid))) || { n: 0, until: 0 }; } catch { return { n: 0, until: 0 }; } };
 async function doUnlock(pin) {
   const p = LK.pick; if (!p || LK.busy) return;
-  if (Date.now() < LK.until) { renderLock('Demasiados intentos. Espera ' + Math.ceil((LK.until - Date.now()) / 1000) + ' s.'); return; }
+  const tr = getTries(p.id);
+  if (Date.now() < tr.until) { renderLock('Demasiados intentos. Espera ' + Math.ceil((tr.until - Date.now()) / 1000) + ' s.'); return; }
   LK.busy = true; $('#pinok').textContent = 'Comprobando…'; $('#pinok').disabled = true;
-  try { const s = await B.unlock(p, pin); LK.fails = 0; LK.busy = false; openProfile(s); }
+  try { const s = await B.unlock(p, pin); try { localStorage.removeItem(triesKey(p.id)); } catch {} LK.busy = false; openProfile(s); }
   catch (e) {
     LK.busy = false;
-    if (e.code === 'pin') { LK.fails++; if (LK.fails >= 5) { LK.until = Date.now() + 30000 * 2 ** Math.min(4, Math.floor(LK.fails / 5) - 1); } }
+    if (e.code === 'pin') { tr.n++; if (tr.n >= 5) tr.until = Date.now() + 30000 * 2 ** Math.min(4, Math.floor(tr.n / 5) - 1); lsSet(triesKey(p.id), JSON.stringify(tr)); }
     renderLock(errMsg(e));
   }
 }
@@ -230,17 +311,21 @@ function openProfile(s) {
   cb.error = () => toast('No se han podido leer tus datos.');
   P.unsub = B.watchItems(s, cb);
 }
-function lock() {
+// out: cerrar también la cuenta en este navegador (al pulsar «Salir»). Al bloquearse por inactividad no se cierra,
+// para poder volver a entrar sin conexión.
+function lock(msg, out) {
   try { P.unsub?.(); } catch {}
-  P.unsub = null; P.cur = null; S.docs = {}; S.demo = false; LK.mode = 'list'; LK.pick = null;
+  P.unsub = null; P.cur = null; P.own = false; S.docs = {}; S.demo = false; LK.mode = 'list'; LK.pick = null;
   $('#dlg').open && $('#dlg').close(); $('#study').open && $('#study').close();
-  document.title = 'Plan de estudio'; if (location.hash) history.replaceState(null, '', location.pathname); renderLock();
+  if (out) B.signOut().catch(() => {});
+  document.title = 'Plan de estudio'; if (location.hash) history.replaceState(null, '', location.pathname); renderLock(typeof msg === 'string' ? msg : '');
 }
 
 /* ---------- bloqueo por inactividad y cambio de día ---------- */
 let lastAct = Date.now(), hidAt = 0;
 ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
-const idleLock = since => { const m = set().lockMin; return P.cur && m > 0 && !T.run && Date.now() - since > m * 60e3; };
+// Con el temporizador en marcha no se bloquea… salvo que lleve 3 horas sin que nadie toque nada (un cronómetro olvidado)
+const idleLock = since => { const m = +set().lockMin; if (!P.cur || !(m > 0)) return false; const idle = Date.now() - since; return idle > (T.run ? Math.max(m, 180) : m) * 60e3; };
 setInterval(() => {
   if (!P.cur) return;
   if (idleLock(lastAct)) { lock(); return; }
@@ -287,9 +372,18 @@ function tStart() {
   T.start = now; if (T.preset !== 'free') T.end = now + leftMs(); T.run = true; T.lastSess = null; saveT(); tPaint();
 }
 function tPause() { const now = Date.now(); if (T.phase === 'focus') T.acc += now - T.start; if (T.preset !== 'free') T.left = T.end - now; T.run = false; saveT(); tPaint(); }
-function tFinish() {
+async function tFinish() {
   if (T.run) tPause();
-  if (T.phase === 'focus') { const m = logSess(T.acc); toast(m ? 'Sesión guardada: ' + fmtMin(m) : 'Menos de un minuto: no se guarda'); }
+  if (T.phase === 'focus') {
+    let ms = T.acc, end = Date.now();
+    // Más de 4 horas seguidas suele ser un cronómetro olvidado: pregunta el tiempo real
+    if (ms > 4 * 36e5) {
+      const r = await ask({ title: '¿Cuánto has estudiado?', text: `El cronómetro lleva ${fmtMin(ms / 60e3)} en marcha. Si se te olvidó pararlo, apunta el tiempo real.`, fields: [{ k: 'min', label: 'Minutos', type: 'number', value: Math.round(ms / 60e3), min: 0, req: 1 }], ok: 'Guardar' });
+      if (!r || r === 'del') { toast('El cronómetro sigue en pausa'); return; }
+      ms = Math.min(ms, Math.max(0, r.min || 0) * 60e3); end = (T.sessStart || end - ms) + ms;
+    }
+    const m = logSess(ms, end); toast(m ? 'Sesión guardada: ' + fmtMin(m) : 'Menos de un minuto: no se guarda');
+  }
   T.phase = 'focus'; T.acc = 0; T.left = null; T.run = false; T.sessStart = null; saveT(); render(true);
 }
 function tTick() {
@@ -379,12 +473,18 @@ function render(force) {
   $('#banner').innerHTML = S.demo ? `<div class="ban"><div class="row"><p><b>Esto es un ejemplo.</b> Pruébalo a tu aire: no se guarda nada hasta que elijas.</p><div class="acts"><span class="seg"><button data-a="demo" data-id="uni" aria-pressed="${st.mode === 'uni'}">Universidad</button><button data-a="demo" data-id="opo" aria-pressed="${st.mode === 'opo'}">Oposición</button></span><button class="btn pri" data-a="fresh">Empezar de cero</button><button class="btn" data-a="keep">Quedarme con el ejemplo</button></div></div></div>` : '';
   const v = $('#view');
   if (!S.loaded) { v.innerHTML = '<p class="empty">Abriendo tus datos…</p>'; return; }
-  v.innerHTML = backupNag() + ({ hoy: vHoy, calendario: vCal, temario: vTem, semana: vSem, progreso: vProg, ajustes: vAj })[S.view]();
-  if (S.view === 'hoy') tPaint();
+  // Si un dato dañado rompe una pantalla, se avisa en vez de dejarla colgada
+  try {
+    v.innerHTML = backupNag() + ({ hoy: vHoy, calendario: vCal, temario: vTem, semana: vSem, progreso: vProg, ajustes: vAj })[S.view]();
+    if (S.view === 'hoy') tPaint();
+  } catch (e) {
+    console.error(e);
+    v.innerHTML = `<section class="card nag"><p><b>Esta pantalla no se ha podido mostrar.</b> Puede que algún dato esté dañado. Prueba otra sección; si sigue pasando, descarga una copia en Ajustes y restaura una anterior.</p></section>`;
+  }
   RO.disconnect(); const f = $('#tfig'); if (f) RO.observe(f);
 }
 function backupNag() {
-  if (S.demo || S.view === 'ajustes' || Object.keys(S.docs).length < 15) return '';
+  if (S.demo || S.view === 'ajustes' || Object.keys(S.docs).length < 15 || (set().nagUntil && set().nagUntil > today())) return '';
   const lb = set().lastBackup, ref = lb || set().created || list('sess').map(s => s.date).sort()[0];
   if (!ref || diffD(ref, today()) < 30) return '';
   return `<div class="card nag"><p><b>${lb ? 'Hace ' + diffD(lb, today()) + ' días que no haces una copia de seguridad.' : 'Aún no has hecho ninguna copia de seguridad.'}</b> Si olvidas el PIN, es la única forma de no perderlo todo.</p><span class="acts"><button class="btn pri s" data-a="backup">Descargar copia</button><button class="btn s" data-a="nagoff">Ahora no</button></span></div>`;
@@ -475,7 +575,7 @@ function vCal() {
   </section>
   <section class="card"><h2 style="font-size:26px">${flong(sel)}</h2><p class="mut sm" style="margin:4px 0 12px">${sel === t ? 'Hoy' : sel < t ? 'Hace ' + diffD(sel, t) + ' días' : 'Dentro de ' + diffD(t, sel) + ' días'}${pm || sm ? ' · ' + (pm ? 'planificado ' + fmtMin(pm) : 'sin plan') + (sel <= t ? ', estudiado ' + fmtMin(sm) : '') : ''}</p>
     ${pm && sel <= t ? `<div class="bar" style="margin-bottom:12px"><i style="width:${Math.min(100, sm / pm * 100)}%;background:${sm >= pm ? 'var(--ok)' : 'var(--band)'}"></i></div>` : ''}
-    ${its.length ? its.map(x => `<div class="blk"><span class="h">${esc(x.h || '·')}</span><span class="x"><span class="dot" style="--c:${esc(x.c)}"></span> ${esc(x.lab)}${x.min ? ' <span class="tag">' + fmtMin(x.min) + '</span>' : ''}${x.k === 'block' ? '<br><span class="tag">Horario semanal</span>' : x.rep ? '<br><span class="tag">Cada semana</span>' : ''}</span><button class="btn s" data-a="${x.a}" data-id="${x.id}">Editar</button></div>`).join('') : '<div class="empty">Nada anotado este día.</div>'}
+    ${its.length ? its.map(x => `<div class="blk"><span class="h">${esc(x.h || '·')}</span><span class="x"><span class="dot" style="--c:${esc(x.c)}"></span> ${esc(x.lab)}${x.min ? ' <span class="tag">' + fmtMin(x.min) + '</span>' : ''}${x.k === 'block' ? '<br><span class="tag">Horario semanal</span>' : x.rep ? '<br><span class="tag">Cada semana</span>' : ''}</span><button class="btn s" data-a="${x.a}" data-id="${x.id}" data-d="${sel}">Editar</button></div>`).join('') : '<div class="empty">Nada anotado este día.</div>'}
     ${ss.length ? `<h3 style="margin:16px 0 4px">Estudiado · ${fmtMin(sm)}</h3>${ss.map(s => `<div class="li"><span class="nm">${smark(s.subj)} <span class="sm mut">${esc([S.docs[s.topic]?.name, s.note].filter(Boolean).join(' · '))}</span></span><b style="white-space:nowrap">${fmtMin(s.min)}</b><button class="btn s" data-a="editsess" data-id="${s.id}">Editar</button></div>`).join('')}` : ''}
     <div class="acts" style="margin-top:16px"><button class="btn pri s" data-a="addev" data-id="estudio">Sesión de estudio</button><button class="btn s" data-a="addev" data-id="fecha">Fecha importante</button><button class="btn s" data-a="addexam">Examen</button><button class="btn s" data-a="addtask">Tarea</button>${sel <= t ? '<button class="btn s" data-a="addsess">Tiempo estudiado</button>' : ''}</div>
   </section></div>
@@ -518,7 +618,7 @@ function vSem() {
     const d = addD(ws, i), b = bl.filter(x => +x.day === i).sort((a, c) => a.start.localeCompare(c.start)), evs = list('event').filter(e => e.type === 'estudio' && eventOn(e, d)), pm = plannedMin(d), sm = mb[d] || 0;
     return `<div class="day ${d === t ? 'td' : ''}"><div class="hd" style="margin-bottom:4px"><h3>${dn}</h3><span class="tag">${fdate(d)}</span></div>
     ${b.map(x => `<button class="wb" data-a="editblock" data-id="${x.id}"><span class="h">${esc(x.start)} <span class="tag">${fmtMin(x.min)}</span></span><span>${smark(x.subj)}</span>${x.note ? `<span class="sm mut">${esc(x.note)}</span>` : ''}</button>`).join('')}
-    ${evs.map(e => `<button class="wb extra" data-a="editev" data-id="${e.id}"><span class="h">${esc(e.time || '—')} <span class="tag">${fmtMin(e.min)}</span></span><span>${smark(e.subj)}</span><span class="sm mut">${esc(e.title || 'Sesión planificada')} · solo esta semana</span></button>`).join('')}
+    ${evs.map(e => `<button class="wb extra" data-a="editev" data-id="${e.id}" data-d="${d}"><span class="h">${esc(e.time || '—')} <span class="tag">${fmtMin(e.min)}</span></span><span>${smark(e.subj)}</span><span class="sm mut">${esc(e.title || 'Sesión planificada')} · ${e.repeat === 'weekly' ? 'cada semana' : 'solo esta semana'}</span></button>`).join('')}
     <div class="pvr">${d <= t ? `<span class="sm">Plan ${fmtMin(pm)} · <b>hecho ${fmtMin(sm)}</b></span>${pm ? `<div class="bar"><i style="width:${Math.min(100, sm / pm * 100)}%;background:${sm >= pm ? 'var(--ok)' : 'var(--band)'}"></i></div>` : ''}` : pm ? `<span class="sm mut">Plan ${fmtMin(pm)}</span>` : ''}</div>
     <button class="lnk sm" data-a="addblock" data-id="${i}" style="margin-top:6px">+ bloque</button></div>`;
   }).join('')}</div>`;
@@ -597,9 +697,10 @@ function vAj() {
     </div></section>
   <section class="card"><h2>Tu perfil y seguridad</h2><p class="mut" style="margin:8px 0 14px">Has entrado como <b>${esc(p.name)}</b>. Tus datos van cifrados con tu PIN${cloud ? ' y solo tu cuenta puede leerlos' : ' y se guardan solo en este dispositivo'}.</p>
     <div class="grid" style="gap:14px">
-      <div><div class="sm" style="font-weight:600;margin-bottom:6px">Entrar con huella o Face ID en este dispositivo</div><div id="pkzone">${pk ? '<p class="sm">Activado. <button class="lnk" data-a="pkoff">Desactivar</button></p>' : '<button class="btn s" data-a="pkon">Activar</button>'}</div></div>
+      <div><div class="sm" style="font-weight:600;margin-bottom:6px">Entrar con huella o Face ID en este dispositivo</div><div id="pkzone">${pk ? '<p class="sm">Activado. <button class="lnk" data-a="pkoff">Desactivar</button></p>' : '<button class="btn s" data-a="pkon">Activar</button>'}</div><p class="sm mut" style="margin-top:6px">Actívala solo en tu propio móvil: puede entrar cualquier huella o cara que esté guardada en él.</p></div>
+      ${cloud && G ? `<div><div class="sm" style="font-weight:600;margin-bottom:6px">Tu grupo: ${esc(G)}</div><button class="btn s" data-a="invite">Copiar enlace de invitación</button><p class="sm mut" style="margin-top:6px">Con el enlace se entra en el grupo y se puede crear un perfil. Pásaselo solo a quien quieras invitar.</p></div>` : ''}
       <label for="s_lock">Cerrar sesión si no uso la app durante<select id="s_lock" data-s="lockMin">${[[5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [30, '30 minutos'], [0, 'Nunca']].map(o => `<option value="${o[0]}" ${+st.lockMin === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
-      <p class="sm mut" style="margin-top:-8px">Mientras el temporizador está en marcha no se cierra.</p>
+      <p class="sm mut" style="margin-top:-8px">Mientras el temporizador está en marcha no se cierra, salvo tras 3 horas sin tocar nada. «Salir» cierra también tu cuenta en este navegador.</p>
       <div class="acts"><button class="btn" data-a="chpin">Cambiar PIN</button><button class="btn" data-a="lock">Salir</button><button class="btn del" data-a="delprof">Borrar mi perfil</button></div>
     </div></section></div>
   <section class="card"><h2>Copias y calendario</h2><p class="mut" style="margin:8px 0 12px">${st.lastBackup ? 'Última copia: ' + fdate(st.lastBackup) + '.' : 'Aún no has hecho ninguna copia.'} La copia es un archivo con todos tus datos sin cifrar: guárdalo en un sitio privado. Si olvidas el PIN, es lo único que te permite recuperarlos en un perfil nuevo.</p>
@@ -659,7 +760,17 @@ async function genPlan(exId) {
   const ok = await ask({ title: '¿Guardar el plan?', ok: 'Guardar en el calendario', text: `${tp.length} temas en ${used} días de estudio (${maxPer > 1 ? 'hasta ' + maxPer + ' temas por día' : 'un tema por día' + (sd.length > tp.length ? ', con días libres entre medias' : '')}) y ${rd.length} días de repaso general, del ${fdate(sd[0])} al ${fdate(addD(ex.date, -1))}. Si ya había un plan para este examen, se sustituye.` });
   if (!ok || ok === 'del') return;
   list('event').filter(e => e.plan === exId && e.date >= t).forEach(e => { delete S.docs[e.id]; persist(e.id, null); });
-  groups.forEach((g, i) => { if (!g.length) return; const o = { id: rid(), kind: 'event', type: 'estudio', plan: exId, date: sd[i], time: r.time || '17:00', min: r.min || 120, subj: g[0].subj, topics: g.map(x => x.id), title: (g.length > 1 ? 'Temas ' : 'Tema ') + g.map(x => x.num ?? x.name).join(', ') + (g.length === 1 ? ': ' + g[0].name : '') }; S.docs[o.id] = o; persist(o.id, o); });
+  // Un día con temas de varias asignaturas se parte en una sesión por asignatura, una detrás de otra
+  const toM = h => { const [a, b] = String(h).split(':').map(Number); return a * 60 + b; }, fromM = m => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
+  groups.forEach((g, i) => {
+    if (!g.length) return; const by = {}; g.forEach(x => (by[x.subj || ''] ||= []).push(x));
+    let at = toM(r.time || '17:00'); const tot = r.min || 120, parts = Object.values(by);
+    parts.forEach(pt => {
+      const mins = parts.length === 1 ? tot : Math.max(15, Math.round(tot * pt.length / g.length / 5) * 5);
+      const o = { id: rid(), kind: 'event', type: 'estudio', plan: exId, date: sd[i], time: fromM(at), min: mins, subj: pt[0].subj, topics: pt.map(x => x.id), title: (pt.length > 1 ? 'Temas ' : 'Tema ') + pt.map(x => x.num ?? x.name).join(', ') + (pt.length === 1 ? ': ' + pt[0].name : '') };
+      S.docs[o.id] = o; persist(o.id, o); at += mins;
+    });
+  });
   rd.forEach(d => { const o = { id: rid(), kind: 'event', type: 'estudio', plan: exId, date: d, time: r.time || '17:00', min: r.min || 120, subj: ex.subj || '', title: 'Repaso general: ' + ex.name }; S.docs[o.id] = o; persist(o.id, o); });
   S.sel = sd[0]; S.calM = sd[0].slice(0, 7); location.hash = 'calendario'; render(true); toast('Plan guardado en el calendario');
 }
@@ -675,28 +786,33 @@ function icsText() {
   const dd = d => d.replace(/-/g, ''), tt = (d, t) => dd(d) + 'T' + t.replace(':', '') + '00';
   const endOf = (d, t, min) => { const x = pd(d); const [h, m] = t.split(':').map(Number); x.setHours(h, m + (min || 60)); return ymd(x).replace(/-/g, '') + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00'; };
   const tx = s => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
-  const ev = (id, sum, d, t, min, { rrule, alarms = [], desc } = {}) => {
+  const ev = (id, sum, d, t, min, { rrule, alarms = [], desc, skip = [] } = {}) => {
     L.push('BEGIN:VEVENT', 'UID:' + id + '@plan-estudio', 'DTSTAMP:' + stamp,
       t ? 'DTSTART:' + tt(d, t) : 'DTSTART;VALUE=DATE:' + dd(d), t ? 'DTEND:' + endOf(d, t, min) : 'DTEND;VALUE=DATE:' + dd(addD(d, 1)), 'SUMMARY:' + tx(sum));
     if (desc) L.push('DESCRIPTION:' + tx(desc)); if (rrule) L.push('RRULE:' + rrule);
+    if (rrule && skip.length) L.push(t ? 'EXDATE:' + skip.map(x => tt(x, t)).join(',') : 'EXDATE;VALUE=DATE:' + skip.map(dd).join(','));
     alarms.forEach(a => L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + tx(sum), 'TRIGGER:' + a, 'END:VALARM'));
     L.push('END:VEVENT');
   };
   const t = today();
   list('exam').filter(e => e.date >= t).forEach(e => ev(e.id, 'Examen: ' + e.name, e.date, e.time, 120, { alarms: ['-P1D', '-P7D'], desc: e.subj ? sname(e.subj) : '' }));
   list('event').filter(e => e.date >= t || (e.repeat === 'weekly' && (!e.until || e.until >= t))).forEach(e => ev(e.id, e.type === 'estudio' ? 'Estudiar: ' + (e.title || sname(e.subj)) : e.title, e.date, e.time, e.type === 'estudio' ? e.min : 60,
-    { rrule: e.repeat === 'weekly' ? 'FREQ=WEEKLY' + (e.until ? ';UNTIL=' + dd(e.until) + 'T235959' : '') : '', alarms: e.type === 'estudio' ? (e.time ? ['-PT15M'] : []) : ['-P1D'], desc: e.note || (e.subj ? sname(e.subj) : '') }));
+    // Sin hora es un evento de día entero: su final de repetición va también como día (si no, Google o Apple lo rechazan)
+    { rrule: e.repeat === 'weekly' ? 'FREQ=WEEKLY' + (e.until ? ';UNTIL=' + dd(e.until) + (e.time ? 'T235959' : '') : '') : '', skip: e.skip || [], alarms: e.type === 'estudio' ? (e.time ? ['-PT15M'] : []) : ['-P1D'], desc: e.note || (e.subj ? sname(e.subj) : '') }));
   list('task').filter(x => !x.done && x.due && x.due >= t).forEach(x => ev(x.id, 'Tarea: ' + x.text, x.due, '', 0, { alarms: ['-PT15H'] }));
   list('block').forEach(b => { const first = addD(t, (+b.day - dow(t) + 7) % 7); ev(b.id, 'Estudio: ' + sname(b.subj), first, b.start, b.min, { rrule: 'FREQ=WEEKLY', alarms: ['-PT10M'], desc: b.note || 'Horario semanal' }); });
   L.push('END:VCALENDAR');
-  return L.map(l => { const out = []; while (l.length > 73) { out.push(l.slice(0, 73)); l = ' ' + l.slice(73); } out.push(l); return out.join('\r\n'); }).join('\r\n') + '\r\n';
+  // Las líneas no pueden pasar de 75 bytes (una letra con tilde ocupa 2)
+  const te = new TextEncoder(), fold = l => { let out = '', n = 0; for (const ch of l) { const b = te.encode(ch).length; if (n + b > 75) { out += '\r\n '; n = 1; } out += ch; n += b; } return out; };
+  return L.map(fold).join('\r\n') + '\r\n';
 }
 function importDocs(text) {
   let d; try { d = JSON.parse(text); } catch { toast('Ese archivo no es una copia válida'); return; }
-  const docs = (Array.isArray(d) ? d : d?.docs) || [], ok = ['settings', 'subj', 'topic', 'sess', 'exam', 'task', 'event', 'block', 'test', 'card'];
-  const good = docs.filter(o => o && typeof o.id === 'string' && o.id !== '_key' && ok.includes(o.kind));
+  const docs = (Array.isArray(d) ? d : d?.docs) || [];
+  const good = (Array.isArray(docs) ? docs : []).slice(0, 20000).map(cleanDoc).filter(Boolean), bad = docs.length - good.length;
   if (!good.length) { toast('No hay nada que importar'); return; }
-  S.demo = false; good.forEach(o => { S.docs[o.id] = o; persist(o.id, o); }); render(true); toast(good.length + ' elementos restaurados');
+  S.demo = false; good.forEach(o => { S.docs[o.id] = o; persist(o.id, o); }); render(true);
+  toast(good.length + ' elementos restaurados' + (bad > 0 ? ` (${bad} no válidos se han descartado)` : ''));
 }
 
 /* ---------- acciones ---------- */
@@ -707,7 +823,14 @@ const A = {
   unpick: () => { LK.pick = null; LK.mode = 'list'; renderLock(); },
   newprof: () => { LK.mode = 'new'; renderLock(); },
   pkin: pkUnlock,
-  lock,
+  lock: () => lock('', true),
+  nogrp() { try { P.unsubP?.(); } catch {} P.unsubP = null; clearTimeout(slowP); G = null; LK.gtry = ''; lsSet(GK, ''); P.list = []; renderLock(); },
+  upd: () => location.reload(),
+  async invite() {
+    const url = location.origin + location.pathname + '#g=' + encodeURIComponent(G);
+    try { await navigator.clipboard.writeText(url); toast('Enlace copiado. Pásaselo solo a quien quieras invitar.'); }
+    catch { await ask({ title: 'Enlace de invitación', text: 'Cópialo y pásaselo a quien quieras invitar.', fields: [{ k: 'u', label: 'Enlace', value: url }], ok: 'Cerrar' }); }
+  },
   go: id => { location.hash = id; },
   demo: m => { S.docs = demo(m); S.touched = false; render(true); },
   async fresh() {
@@ -738,7 +861,7 @@ const A = {
   },
   task(id) { const x = S.docs[id]; if (x) put({ ...x, done: !x.done }); },
   sel(d) { S.sel = d; if (d.slice(0, 7) !== S.calM) S.calM = d.slice(0, 7); render(true); },
-  mon(n) { if (+n === 0) { S.calM = today().slice(0, 7); S.sel = today(); } else { const [y, m] = S.calM.split('-').map(Number); S.calM = ymd(new Date(y, m - 1 + (+n), 1)).slice(0, 7); } render(true); },
+  mon(n) { if (+n === 0) { S.calM = today().slice(0, 7); S.sel = today(); } else { const [y, m] = S.calM.split('-').map(Number); S.calM = ymd(new Date(y, m - 1 + (+n), 1)).slice(0, 7); S.sel = S.calM === today().slice(0, 7) ? today() : S.calM + '-01'; } render(true); },
   blocks() { S.showBlocks = !S.showBlocks; lsSet('pde-bloques', S.showBlocks ? '1' : '0'); render(true); },
   mode: m => putSet({ mode: m }),
   async addsubj() {
@@ -792,14 +915,25 @@ const A = {
     if (r === 'del') { del(id); return; } if (r && r.text) put({ ...(x || { id: rid(), kind: 'task', done: false }), ...r });
   },
   addev(type) { A.editev(null, type); },
-  async editev(id, type) {
-    const e = id ? S.docs[id] : null; type = e?.type || (typeof type === 'string' ? type : 'fecha'); const est = type === 'estudio';
-    const rep = [{ k: 'repeat', label: 'Repetir', type: 'select', options: [['', 'Solo ese día'], ['weekly', 'Cada semana, el mismo día']], value: e?.repeat || '' }, { k: 'until', label: 'Hasta (si se repite)', type: 'date', value: e?.until || '' }];
+  async editev(id, arg) {
+    const e0 = id ? S.docs[id] : null, type = e0?.type || (typeof arg === 'string' ? arg : 'fecha'), est = type === 'estudio', day = arg?.dataset?.d;
+    // Si se repite y se abre desde un día concreto, se puede cambiar solo ese día
+    let one = false;
+    if (e0?.repeat === 'weekly' && day) {
+      const sc = await ask({ title: e0.title || (est ? 'Sesión de estudio planificada' : 'Fecha importante'), text: 'Se repite cada semana. ¿Qué quieres cambiar?', ok: 'Seguir', fields: [{ k: 'scope', label: 'Cambiar', type: 'select', options: [['one', 'Solo el ' + fdate(day)], ['all', 'Todas las semanas']], value: 'one' }] });
+      if (!sc || sc === 'del') return; one = sc.scope === 'one';
+    }
+    const e = one ? { ...e0, date: day, repeat: '', until: '', skip: [] } : e0;
+    const rep = one ? [] : [{ k: 'repeat', label: 'Repetir', type: 'select', options: [['', 'Solo ese día'], ['weekly', 'Cada semana, el mismo día']], value: e?.repeat || '' }, { k: 'until', label: 'Hasta (si se repite)', type: 'date', value: e?.until || '' }];
     const fl = est ? [{ k: 'subj', label: Lb().S, type: 'select', options: sOpts('Sin ' + Lb().s), value: e?.subj || '' }, { k: 'title', label: 'Qué vas a hacer', value: e?.title || '', ph: 'Repasar temas 3 y 4' }, { k: 'date', label: 'Día', type: 'date', req: 1, value: e?.date || (S.view === 'calendario' ? S.sel : today()) }, { k: 'time', label: 'Hora', type: 'time', value: e?.time || '17:00' }, { k: 'min', label: 'Duración (minutos)', type: 'number', value: e?.min || 60, min: 5 }, ...rep]
       : [{ k: 'title', label: 'Qué pasa ese día', req: 1, value: e?.title || '', ph: 'Entrega del TFG, clase, publicación de notas…' }, { k: 'date', label: 'Día', type: 'date', req: 1, value: e?.date || (S.view === 'calendario' ? S.sel : today()) }, { k: 'time', label: 'Hora (opcional)', type: 'time', value: e?.time || '' }, ...rep, { k: 'note', label: 'Notas', type: 'textarea', value: e?.note || '' }];
-    const r = await ask({ title: (e ? 'Editar ' : '') + (est ? 'Sesión de estudio planificada' : 'Fecha importante'), text: e?.repeat ? 'Los cambios se aplican a todas las semanas.' : '', fields: fl, danger: e ? 'Borrar' : null });
-    if (r === 'del') { del(id); return; }
-    if (r && r.date) { if (r.repeat && r.until && r.until < r.date) r.until = ''; put({ ...(e || { id: rid(), kind: 'event', type }), ...r }); S.sel = r.date; S.calM = r.date.slice(0, 7); render(true); }
+    const r = await ask({ title: one ? 'Cambiar solo el ' + fdate(day) : (e ? 'Editar ' : '') + (est ? 'Sesión de estudio planificada' : 'Fecha importante'), text: e?.repeat ? 'Los cambios se aplican a todas las semanas.' : '', fields: fl, danger: e ? (one ? 'Borrar solo este día' : 'Borrar') : null });
+    const skipDay = () => put({ ...e0, skip: [...new Set([...(e0.skip || []), day])] });
+    if (r === 'del') { if (one) skipDay(); else del(id); return; }
+    if (!r || !r.date) return;
+    if (one) { skipDay(); put({ ...e, ...r, id: rid(), repeat: '', until: '', skip: [] }); }
+    else { if (r.repeat && r.until && r.until < r.date) r.until = ''; put({ ...(e || { id: rid(), kind: 'event', type }), ...r }); }
+    S.sel = r.date; S.calM = r.date.slice(0, 7); render(true);
   },
   addblock(day) { A.editblock(null, day); },
   async editblock(id, day) {
@@ -837,12 +971,12 @@ const A = {
   fcko() { const c = S.docs[FC.q[FC.i]]; if (c) { if (!FC.again.has(c.id)) { FC.ko++; FC.again.add(c.id); FC.q.push(c.id); } S.docs[c.id] = { ...c, step: 0, reviews: (c.reviews || 0) + 1, next: addD(today(), 1) }; persist(c.id, S.docs[c.id]); } FC.i++; FC.show = false; paintStudy(); },
   fcclose() { $('#study').close(); render(true); },
   backup() {
-    const st = set(), name = 'plan-estudio-' + P.cur.p.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-') + '-' + today() + '.json';
+    const st = set(), name = 'plan-estudio-' + P.cur.p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + today() + '.json';
     download(name, JSON.stringify({ app: 'plan-estudio', v: 3, perfil: P.cur.p.name, fecha: today(), docs: Object.values(S.docs) }, null, 1), 'application/json');
     if (!S.demo) putSet({ lastBackup: today() }); else render(true);
     toast('Copia descargada. Guárdala en un sitio privado.');
   },
-  nagoff() { putSet({ lastBackup: today() }); },
+  nagoff() { putSet({ nagUntil: addD(today(), 14) }); toast('Te lo recordaremos dentro de dos semanas'); },
   ics() { download('plan-estudio.ics', icsText(), 'text/calendar'); toast('Abre el archivo para añadirlo a tu calendario'); },
   async notifon() {
     try { const p = await Notification.requestPermission(); if (p === 'granted') { putSet({ notify: true }); toast('Avisos activados'); } else render(true); } catch { toast('Este navegador no deja activar avisos'); }
@@ -862,18 +996,21 @@ const A = {
     if (r.a.length < 6) { toast('El PIN nuevo necesita al menos 6 caracteres'); return; }
     if (r.a !== r.b) { toast('Los PIN nuevos no coinciden'); return; }
     const hadPk = hasPasskey(P.cur.p.id);
+    P.own = true; // el aviso de «PIN cambiado» que llega ahora es nuestro: no cerrar la sesión
     try { await B.changePin(P.cur, r.a); if (B.kind === 'cloud') removePasskey(P.cur.p.id); toast('PIN cambiado' + (B.kind === 'cloud' && hadPk ? '. Vuelve a activar la huella en Ajustes.' : '')); render(true); }
     catch (e) { toast(e.code === 'offline' ? 'Hace falta conexión para cambiar el PIN.' : 'No se ha podido cambiar el PIN: ' + errMsg(e)); }
+    finally { setTimeout(() => { P.own = false; }, 3000); }
   },
   async delprof() {
     const c = await ask({ title: 'Borrar el perfil de ' + P.cur.p.name, text: 'Se borran el perfil y todos sus datos, para siempre. Escribe tu PIN para confirmarlo.', fields: [{ k: 'pin', label: 'PIN', type: 'password', req: 1 }], ok: 'Borrar perfil' });
     if (!c || c === 'del') return;
     if (!await B.checkPin(P.cur, c.pin)) { toast('PIN incorrecto'); return; }
     const s = P.cur, ids = Object.keys(S.docs).filter(k => !S.demo);
+    P.own = true;
     try { P.unsub?.(); P.unsub = null; await B.deleteProfile(s, ids); }
-    catch (e) { toast('No se ha podido borrar todo: ' + errMsg(e)); return; }
+    catch (e) { P.own = false; toast('No se ha podido borrar todo: ' + errMsg(e)); return; }
     removePasskey(s.p.id); try { localStorage.removeItem(tKey()); } catch {}
-    P.list = P.list.filter(x => x.id !== s.p.id); lock(); toast('Perfil borrado');
+    P.list = P.list.filter(x => x.id !== s.p.id); lock('', true); toast('Perfil borrado');
   },
   async wipe() {
     const c = await ask({ title: '¿Borrar todos tus datos?', text: 'Se borran tus ' + Lb().SS.toLowerCase() + ', temas, sesiones, exámenes, tests, tarjetas y calendario. Tu perfil y tu PIN se mantienen. Descarga antes una copia si la quieres.', ok: 'Borrar todo' });
@@ -899,6 +1036,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => {
   const id = e.target.id;
   if (id === 'fpin') { e.preventDefault(); doUnlock($('#pin').value); }
+  else if (id === 'fgrp') { e.preventDefault(); joinGroup($('#gcode').value, false); }
   else if (id === 'fnew') { e.preventDefault(); doCreate(); }
   else if (id === 'fcards') {
     e.preventDefault(); const tid = e.target.dataset.tid, t = S.docs[tid]; if (!t) return;
@@ -914,7 +1052,13 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'tsubj') { T.subj = el.value; T.topic = ''; saveT(); render(true); }
   else if (el.id === 'ttopic') { T.topic = el.value; saveT(); }
-  else if (el.dataset.s) { const k = el.dataset.s, v = Math.max(0, Math.round(+el.value || 0)); if (k !== 'lockMin' && !v) return; putSet({ [k]: v }); if (!T.run) { T.left = null; saveT(); } }
+  else if (el.dataset.s) {
+    const k = el.dataset.s, r = RANGE[k]; let v = Math.round(num(el.value) ?? NaN);
+    if (k === 'lockMin') v = [0, 5, 10, 15, 30].includes(v) ? v : DEF.lockMin;
+    else if (!Number.isFinite(v)) { render(true); return; }
+    else if (r) { const c = Math.min(r[1], Math.max(r[0], v)); if (c !== v) toast(`Entre ${r[0]} y ${r[1]}: se queda en ${c}`); v = c; }
+    putSet({ [k]: v }); if (!T.run) { T.left = null; saveT(); }
+  }
   else if (el.dataset.g) { const s = S.docs[el.dataset.sid]; if (s) put({ ...s, [el.dataset.g]: num(el.value) }, true); }
   else if (el.dataset.gc) {
     const s = S.docs[el.dataset.sid]; if (!s) return; const k = el.dataset.gc;
@@ -934,20 +1078,22 @@ $('#study').addEventListener('close', () => render(true));
 /* ---------- arranque ---------- */
 (async () => {
   try {
+    // Enlace de invitación: …/#g=código
+    const inv = location.hash.startsWith('#g=') ? decodeURIComponent(location.hash.slice(3)) : '';
+    if (inv) history.replaceState(null, '', location.pathname);
     B = await openStore();
-    renderLock();
-    let ready = false; const slow = setTimeout(() => { if (!ready) { P.ready = true; renderLock('Sin conexión: no se pueden cargar los perfiles. Revisa internet.'); } }, 10000);
-    B.watchProfiles((v, fromCache) => {
-      if (fromCache && !v.length && !ready) return; // esperando al servidor
-      ready = true; clearTimeout(slow); P.ready = true;
-      P.list = v.sort((a, c) => (a.created || 0) - (c.created || 0));
-      if (LK.pick) LK.pick = findP(LK.pick.id) || null;
-      if (P.cur) { const me = findP(P.cur.p.id); if (me) P.cur.p = { ...P.cur.p, ...me }; return; }
-      const typing = [...document.querySelectorAll('#lock input')].some(i => i.type !== 'radio' && i.value);
-      if (!LK.busy && !typing) renderLock();
-    }, () => { P.ready = true; renderLock('No se pueden leer los perfiles. ¿Has publicado las reglas de firestore.rules?'); });
+    if (!B.needsGroup) { watchP(); return; }
+    const saved = lsGet(GK);
+    if (inv && cleanCode(inv) !== saved) joinGroup(inv, false);
+    else if (saved) joinGroup(saved, true);
+    else renderLock();
   } catch (e) {
     $('#lock').innerHTML = `<div class="lk"><h1>Plan de estudio</h1><p class="err">${esc(e.message || 'No se ha podido abrir la app.')}</p></div>`;
   }
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // Cuando se publica una versión nueva, el móvil la descarga por detrás: avisa para recargar
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) $('#upd').hidden = false; });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

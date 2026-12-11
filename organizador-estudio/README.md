@@ -6,9 +6,12 @@ Una app web para organizar el estudio de universitarios y opositores, de cualqui
 
 - **Perfiles protegidos**
   - Cada estudiante entra con su PIN o contraseña (mínimo 6 caracteres), o con la huella o Face ID si lo activa en ese dispositivo.
+  - Los perfiles van dentro de un **grupo** con su código: sin el código (o el enlace de invitación) no se ven los perfiles ni se puede crear uno.
   - Cada perfil es una cuenta propia. Las reglas de la base de datos solo dejan a cada estudiante leer y cambiar lo suyo.
   - Además, todo va cifrado con su PIN antes de salir del móvil.
-  - La sesión se cierra sola tras unos minutos sin usar la app (se elige en Ajustes, pero no mientras corre el temporizador).
+  - La sesión se bloquea sola tras unos minutos sin usar la app (se elige en Ajustes). Con el temporizador en marcha no se bloquea, salvo tras 3 horas sin tocar nada.
+  - **Salir** cierra también la cuenta en ese navegador. Si cambias el PIN o borras el perfil en un dispositivo, los demás donde estaba abierto se cierran solos.
+  - Tras 5 PIN incorrectos hay que esperar, cada vez más. Recargar la página no lo salta.
   - El PIN se puede cambiar. Si se olvida, los datos no se pueden recuperar: por eso la app recuerda hacer copia de seguridad cada mes.
 - **Hoy**
   - Temporizador pomodoro: 25/5, 50/10 o libre, con un descanso largo cada 4 sesiones. Guarda el tiempo por asignatura y tema. Al acabar puedes añadir una nota de lo que hiciste. Si la sesión pasa de medianoche, se reparte entre los dos días.
@@ -17,10 +20,10 @@ Una app web para organizar el estudio de universitarios y opositores, de cualqui
   - La semana: horas estudiadas frente al objetivo, plan cumplido, racha y un mapa de las últimas 18 semanas.
 - **Calendario**
   - Vista mensual con exámenes, fechas importantes, sesiones de estudio planificadas, tareas y tiempo estudiado cada día.
-  - Las fechas y sesiones pueden repetirse cada semana, por ejemplo las clases.
+  - Las fechas y sesiones pueden repetirse cada semana, por ejemplo las clases. Se puede cambiar o borrar un solo día sin tocar las demás semanas.
   - Se puede mostrar u ocultar el horario semanal.
   - Al pulsar un día ves lo planificado frente a lo estudiado.
-- **Plan automático:** a partir de un examen, reparte los temas pendientes en el calendario. Tú eliges el día de inicio, los días de descanso, la hora y el tiempo por día. Deja los últimos días para el repaso general.
+- **Plan automático:** a partir de un examen, reparte los temas pendientes en el calendario. Tú eliges el día de inicio, los días de descanso, la hora y el tiempo por día. Deja los últimos días para el repaso general. Si un día toca temas de varias asignaturas, hace una sesión por asignatura, una detrás de otra.
 - **Temario**
   - Asignaturas o bloques con sus temas. Puedes pegar el índice entero, un tema por línea.
   - Cada tema tiene un estado y repasos espaciados (1, 3, 7, 14, 30 y 60 días).
@@ -36,7 +39,7 @@ Una app web para organizar el estudio de universitarios y opositores, de cualqui
   - Objetivo semanal y tiempos del pomodoro.
   - Avisos al terminar cada pomodoro.
   - Huella o Face ID, cambiar PIN y borrar el perfil.
-  - Copia de seguridad (.json) y restaurarla.
+  - Copia de seguridad (.json) y restaurarla. Al restaurar, la app comprueba cada dato y descarta lo que no es válido, por si el archivo está dañado o viene de otra persona.
   - Exportar al calendario (.ics), con avisos el día antes de cada examen y 15 minutos antes de cada sesión.
 - **Sin conexión:** la app abre sin internet y los cambios se envían al volver. Para entrar por primera vez en un dispositivo hace falta conexión.
 
@@ -51,10 +54,15 @@ La app es una carpeta de archivos estáticos, sin compilación. Guarda los datos
    - Ubicación: una de Europa, por ejemplo `eur3` o `europe-southwest1` (Madrid).
    - Modo: **producción**.
 3. En la pestaña **Reglas** de Firestore, borra lo que haya, pega el contenido de `firestore.rules` y pulsa **Publicar**.
-4. **Compilación → Authentication → Comenzar**. En **Método de inicio de sesión**, activa **Correo electrónico/contraseña**: solo la primera opción, sin el «enlace por correo electrónico».
+4. **Crea el grupo.** En la pestaña **Datos** de Firestore pulsa **Iniciar colección**:
+   - ID de la colección: `grupos`.
+   - ID del documento: el código del grupo. Solo minúsculas sin tildes, números y guiones, de 6 a 40 caracteres. Que no sea fácil de adivinar, por ejemplo `estudio-oposiciones-k7p2x9`.
+   - Añade un campo cualquiera (por ejemplo `nombre`, de tipo string, con el nombre del grupo) y pulsa **Guardar**.
+   - Puedes crear varios grupos, uno por cada documento. Cada grupo solo ve sus perfiles.
+5. **Compilación → Authentication → Comenzar**. En **Método de inicio de sesión**, activa **Correo electrónico/contraseña**: solo la primera opción, sin el «enlace por correo electrónico».
    - Los estudiantes no ponen ningún correo. La app crea una cuenta interna por perfil y Firebase nunca recibe el PIN.
-5. Ve a ⚙ **Configuración del proyecto → General → Tus apps** y pulsa el icono **Web** (`</>`). Ponle un nombre; Firebase Hosting no hace falta.
-6. Copia el bloque `firebaseConfig` y pégalo en `config.js` en lugar de `null`:
+6. Ve a ⚙ **Configuración del proyecto → General → Tus apps** y pulsa el icono **Web** (`</>`). Ponle un nombre; Firebase Hosting no hace falta.
+7. Copia el bloque `firebaseConfig` y pégalo en `config.js` en lugar de `null`:
 
 ```js
 export const firebaseConfig = {
@@ -67,7 +75,7 @@ export const firebaseConfig = {
 };
 ```
 
-La `apiKey` de Firebase no es una contraseña: es normal que vaya en la web. Lo que protege los datos son las reglas del paso 3 y el cifrado con el PIN.
+La `apiKey` de Firebase no es una contraseña: es normal que vaya en la web. Lo que protege los datos son las reglas del paso 3, el código del grupo y el cifrado con el PIN.
 
 ### 2. Publícala en Vercel
 
@@ -78,20 +86,24 @@ La `apiKey` de Firebase no es una contraseña: es normal que vaya en la web. Lo 
 
 Vercel publica la rama principal del repositorio (`main`). Si el código está en otra rama, únela a `main` o elige esa rama en *Settings → Git → Production Branch*.
 
-**Cada vez que cambies algo**, sube el número de `SHELL` en `sw.js` (`pde-shell-v1` → `pde-shell-v2`…). Así los móviles que ya la tienen instalada cogen la versión nueva.
+**Cada vez que cambies algo**, sube el número de `SHELL` en `sw.js` (`pde-shell-v1` → `pde-shell-v2`…). Así los móviles que ya la tienen instalada descargan la versión nueva y muestran el aviso «Hay una versión nueva» con un botón para actualizar.
+
+`vercel.json` añade cabeceras de seguridad, entre ellas una que solo deja cargar código de la propia app. Si algún día añades algo de otra web (otra tipografía, otro servicio), habrá que permitirlo ahí.
 
 ### 3. Úsala
 
-1. Abre la dirección en el móvil. Cada estudiante pulsa **Nuevo estudiante**, escribe su nombre y elige su PIN.
-2. La primera vez se ve un ejemplo. Elige **Empezar de cero** o **Quedarme con el ejemplo**.
-3. En **Ajustes**, activa la huella o Face ID si quieres.
-4. Para tenerla como una app:
+1. Pasa a cada estudiante el enlace de invitación: la dirección de la app seguida de `#g=` y el código, por ejemplo `https://plan-estudio.vercel.app/#g=estudio-oposiciones-k7p2x9`. También pueden abrir la dirección normal y escribir el código. Quien ya está dentro puede copiar el enlace en **Ajustes**.
+2. Cada estudiante pulsa **Nuevo estudiante**, escribe su nombre y elige su PIN.
+3. La primera vez se ve un ejemplo. Elige **Empezar de cero** o **Quedarme con el ejemplo**.
+4. En **Ajustes**, activa la huella o Face ID si quieres.
+5. Para tenerla como una app:
    - **iPhone (Safari)**: Compartir → *Añadir a pantalla de inicio*.
    - **Android (Chrome)**: menú ⋮ → *Instalar app*.
 
 ## Privacidad y límites
 
-- La pantalla de entrada muestra el nombre y el color de todos los perfiles, a cualquiera que abra la dirección. Nada más es visible sin el PIN.
+- La pantalla de entrada muestra el nombre y el color de los perfiles del grupo a quien tenga el código. Nada más es visible sin el PIN. Pasa el código o el enlace solo a quien quieras invitar. Si se filtra, crea un grupo nuevo con otro código y borra el antiguo en Firestore; los perfiles del antiguo tendrían que crearse de nuevo y restaurar su copia.
+- La huella o Face ID entra con cualquier huella o cara guardada en ese móvil: actívala solo en tu propio dispositivo, no en una tablet compartida.
 - La huella o Face ID solo funciona en navegadores que permiten a las webs obtener una clave de la passkey: Chrome o Android recientes, Safari con iOS 18 o posterior. En los demás, la app lo dice y se entra con el PIN. Se activa por separado en cada dispositivo. Si cambias el PIN, hay que volver a activarla.
 - Los avisos solo suenan con la app abierta o en segundo plano reciente. El móvil puede pausar la app y retrasarlos. Para recordatorios fiables de exámenes y sesiones, exporta el calendario (.ics): los avisos los da tu calendario.
 - La copia de seguridad (.json) va **sin cifrar**. Guárdala en un sitio privado.

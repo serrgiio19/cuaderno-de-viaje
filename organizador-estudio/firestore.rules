@@ -1,31 +1,43 @@
 rules_version = '2';
 // Plan de estudio
-// Cada perfil vive en perfiles/{uid}, donde uid es la cuenta de Firebase Authentication de ese estudiante.
-// - La ficha del perfil (nombre, color y los datos públicos para calcular su clave) la puede leer cualquiera:
-//   hace falta para la pantalla «¿Quién va a estudiar?». No contiene datos de estudio.
+// Los perfiles viven dentro de un grupo: grupos/{código}/perfiles/{uid}, donde uid es la cuenta de Firebase
+// Authentication de ese estudiante.
+// - El grupo lo crea a mano quien monta la app, en la consola de Firebase (colección «grupos», el ID del documento
+//   es el código). Sin conocer el código no se pueden ver los perfiles ni crear uno nuevo.
+//   No hay regla para listar los grupos: nadie puede averiguar los códigos que existen.
+// - La ficha del perfil (nombre, color y los datos públicos para calcular su clave) la puede leer quien tenga el
+//   código: hace falta para la pantalla «¿Quién va a estudiar?». No contiene datos de estudio.
 // - Solo el propio estudiante puede crear, cambiar o borrar su ficha.
-// - Sus datos (perfiles/{uid}/items/...) solo los puede leer y escribir él. Además van cifrados con su PIN.
+// - Sus datos (…/perfiles/{uid}/items/...) solo los puede leer y escribir él. Además van cifrados con su PIN.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /perfiles/{uid} {
-      function propio() { return request.auth != null && request.auth.uid == uid; }
-      function fichaValida() {
-        let d = request.resource.data;
-        return d.id == uid
-          && d.keys().hasOnly(['id', 'login', 'name', 'color', 'salt', 'iter', 'created'])
-          && d.name is string && d.name.size() > 0 && d.name.size() <= 40
-          && d.login is string && d.salt is string && d.iter is int && d.iter >= 100000;
-      }
-      allow read: if true;
-      allow create: if propio() && fichaValida();
-      allow update: if propio() && fichaValida() && request.resource.data.login == resource.data.login;
-      allow delete: if propio();
+    match /grupos/{g} {
+      allow get: if true;
 
-      match /items/{itemId} {
-        allow read, delete: if propio();
-        allow create, update: if propio()
-          && request.resource.data.keys().hasOnly(['id', 'iv', 'c'])
-          && request.resource.data.c is string && request.resource.data.c.size() < 500000;
+      match /perfiles/{uid} {
+        function propio() { return request.auth != null && request.auth.uid == uid; }
+        function grupoExiste() { return exists(/databases/$(database)/documents/grupos/$(g)); }
+        function fichaValida() {
+          let d = request.resource.data;
+          return d.id == uid
+            && d.keys().hasOnly(['id', 'login', 'name', 'color', 'salt', 'iter', 'created'])
+            && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+            && d.color is string && d.color.matches('^#[0-9a-fA-F]{6}$')
+            && d.login is string && d.login.matches('^[a-z0-9]{10,40}$')
+            && d.salt is string && d.salt.size() < 100
+            && d.iter is int && d.iter >= 100000;
+        }
+        allow read: if true;
+        allow create: if propio() && grupoExiste() && fichaValida();
+        allow update: if propio() && fichaValida() && request.resource.data.login == resource.data.login;
+        allow delete: if propio();
+
+        match /items/{itemId} {
+          allow read, delete: if propio();
+          allow create, update: if propio() && grupoExiste()
+            && request.resource.data.keys().hasOnly(['id', 'iv', 'c'])
+            && request.resource.data.c is string && request.resource.data.c.size() < 500000;
+        }
       }
     }
   }

@@ -142,6 +142,7 @@ label{display:grid;gap:4px;font-size:14px;font-weight:600}
 .sw input:focus-visible+span{outline:3px solid var(--hl)}
 .err{color:var(--hot);font-weight:600;min-height:1.5em}
 .note{font-size:14px;color:#dfe4ff;max-width:60ch}
+.note .lnk{color:#fff}
 dialog{border:0;border-radius:18px;padding:0;background:var(--bg);color:var(--ink);width:min(500px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
 dialog::backdrop{background:rgb(10 12 30/.55)}
 dialog form{padding:22px;display:grid;gap:14px}
@@ -192,3 +193,8 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 
 .ev.fx{background:var(--ink);color:var(--bg)}
 @media(max-width:600px){nav a{padding:11px 12px}.ev.fx{background:var(--ink)}}
+
+/* aviso de versión nueva */
+#upd{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;width:max-content;background:var(--ink);color:var(--bg);padding:10px 12px 10px 16px;border-radius:12px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.25);font-size:14px;max-width:calc(100vw - 24px)}
+#upd[hidden]{display:none}
+#upd .btn{flex-shrink:0;white-space:nowrap;background:var(--bg);color:var(--ink);border-color:var(--bg)}

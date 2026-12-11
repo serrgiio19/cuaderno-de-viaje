@@ -4,6 +4,7 @@
 //  - una clave (KEK) que abre su clave de datos (DEK), con la que se cifra todo lo que guarda;
 //  - una contraseña larga para su cuenta de Firebase Authentication (Firebase nunca ve el PIN).
 // Las reglas de Firestore solo dejan leer y escribir los datos de un perfil a su propia cuenta.
+// Los perfiles viven dentro de un grupo (grupos/{código}): sin el código no se ven ni se pueden crear perfiles.
 // Sin Firebase (config.js a null) todo se guarda cifrado en este dispositivo.
 import { firebaseConfig } from './config.js';
 
@@ -65,6 +66,9 @@ function localStore() {
   const keyDoc = pid => read().i[pid]?._key;
   return {
     kind: 'local',
+    needsGroup: false,
+    async useGroup() {},
+    async signOut() {},
     watchProfiles(cb) { pSubs.add(cb); cb(Object.values(read().p), false); return () => pSubs.delete(cb); },
     async createProfile({ name, color, pin }) {
       const id = rid(20), salt = b64(rand(16)), { kek } = await deriveAll(pin, salt, ITER), dekRaw = b64(rand(32));
@@ -88,8 +92,8 @@ function localStore() {
     async del(s, id) { const d = read(); if (d.i[s.p.id]) delete d.i[s.p.id][id]; write(d); emitI(s.p.id); },
     async changePin(s, pin) {
       const salt = b64(rand(16)), { kek } = await deriveAll(pin, salt, ITER), wrapped = await enc(kek, { k: s.dekRaw });
-      const d = read(); d.p[s.p.id] = { ...d.p[s.p.id], salt, iter: ITER }; d.i[s.p.id]._key = { id: '_key', ...wrapped }; write(d); emitP();
-      s.p = d.p[s.p.id]; s.wrapped = wrapped;
+      const d = read(); d.p[s.p.id] = { ...d.p[s.p.id], salt, iter: ITER }; d.i[s.p.id]._key = { id: '_key', ...wrapped }; write(d);
+      s.p = d.p[s.p.id]; s.wrapped = wrapped; emitP();
     },
     async deleteProfile(s) { const d = read(); delete d.p[s.p.id]; delete d.i[s.p.id]; write(d); emitP(); },
     async checkPin(s, pin) { try { const { kek } = await deriveAll(pin, s.p.salt, s.p.iter); await openKey(kek, s.wrapped); return true; } catch { return false; } },
@@ -106,10 +110,17 @@ async function cloudStore(cfg) {
   let db;
   try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
   catch { db = F.getFirestore(app); }
-  const auth = A.getAuth(app);
+  // Sin el módulo de «entrar con Google» (ventanas emergentes): así no carga un marco de Google al arrancar en el móvil
+  let auth;
+  try { auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence] }); }
+  catch { auth = A.getAuth(app); }
   await auth.authStateReady();
   const email = p => p.login + '@' + DOMAIN;
-  const kRef = uid => F.doc(db, 'perfiles', uid, 'items', '_key');
+  let grp = null, unP = null;
+  const pRef = uid => F.doc(db, 'grupos', grp, 'perfiles', uid);
+  const iCol = uid => F.collection(db, 'grupos', grp, 'perfiles', uid, 'items');
+  const iRef = (uid, id) => F.doc(db, 'grupos', grp, 'perfiles', uid, 'items', id);
+  const kRef = uid => iRef(uid, '_key');
   const mapAuth = e => {
     const c = e?.code || '';
     if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return new StoreError('pin');
@@ -132,10 +143,27 @@ async function cloudStore(cfg) {
   let net = { online: navigator.onLine, pending: false, fromCache: false };
   return {
     kind: 'cloud',
-    watchProfiles(cb, onErr) {
-      return F.onSnapshot(F.collection(db, 'perfiles'), { includeMetadataChanges: true },
-        s => cb(s.docs.map(d => d.data()), s.metadata.fromCache), e => onErr?.(e));
+    needsGroup: true,
+    // Comprueba que el grupo existe (lo crea quien monta la app, en la consola de Firebase).
+    // trusted: el código ya se comprobó otro día en este dispositivo, así que sin conexión se acepta.
+    async useGroup(code, trusted) {
+      let snap;
+      try { snap = await withTimeout(F.getDoc(F.doc(db, 'grupos', code)), 10000); }
+      catch (e) {
+        if (/permission/i.test(e?.code || '')) throw new StoreError('rules', 'Firebase no deja leer el grupo. Revisa que has publicado las reglas de firestore.rules.');
+        if (trusted) { grp = code; return; }
+        throw new StoreError('offline', 'Sin conexión: para entrar en un grupo la primera vez hace falta internet.');
+      }
+      if (!snap.exists()) throw new StoreError('nogroup');
+      grp = code;
     },
+    watchProfiles(cb, onErr) {
+      unP?.();
+      unP = F.onSnapshot(F.collection(db, 'grupos', grp, 'perfiles'), { includeMetadataChanges: true },
+        s => cb(s.docs.map(d => d.data()), s.metadata.fromCache), e => onErr?.(e));
+      return unP;
+    },
+    async signOut() { try { await A.signOut(auth); } catch {} },
     async createProfile({ name, color, pin }) {
       if (!navigator.onLine) throw new StoreError('offline');
       const login = rid(20), salt = b64(rand(16)), { kek, authPw } = await deriveAll(pin, salt, ITER);
@@ -144,7 +172,7 @@ async function cloudStore(cfg) {
       const uid = cred.user.uid, dekRaw = b64(rand(32)), wrapped = await enc(kek, { k: dekRaw });
       const p = { id: uid, login, name, color, salt, iter: ITER, created: Date.now() };
       const b = F.writeBatch(db);
-      b.set(F.doc(db, 'perfiles', uid), p);
+      b.set(pRef(uid), p);
       b.set(kRef(uid), { id: '_key', ...wrapped });
       try { await withTimeout(b.commit(), 15000); }
       catch (e) { await A.deleteUser(cred.user).catch(() => {}); throw e.code === 'offline' ? e : new StoreError('rules', 'Firebase no ha dejado guardar el perfil. Revisa que has publicado las reglas de firestore.rules.'); }
@@ -162,15 +190,15 @@ async function cloudStore(cfg) {
     },
     watchItems(s, cb) {
       let ver = 0; const d = decryptor(s.dek);
-      return F.onSnapshot(F.collection(db, 'perfiles', s.p.id, 'items'), { includeMetadataChanges: true }, async snap => {
+      return F.onSnapshot(iCol(s.p.id), { includeMetadataChanges: true }, async snap => {
         const v = ++ver, m = await d(snap.docs.map(x => x.data())); if (v !== ver) return;
         net = { online: navigator.onLine, pending: snap.metadata.hasPendingWrites, fromCache: snap.metadata.fromCache };
         cb(m, { fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
       }, e => cb.error?.(e));
     },
     // Con la caché persistente, la escritura se aplica al momento aquí y se envía cuando hay conexión
-    async put(s, obj) { await F.setDoc(F.doc(db, 'perfiles', s.p.id, 'items', obj.id), { id: obj.id, ...(await enc(s.dek, obj)) }); },
-    async del(s, id) { await F.deleteDoc(F.doc(db, 'perfiles', s.p.id, 'items', id)); },
+    async put(s, obj) { await F.setDoc(iRef(s.p.id, obj.id), { id: obj.id, ...(await enc(s.dek, obj)) }); },
+    async del(s, id) { await F.deleteDoc(iRef(s.p.id, id)); },
     async changePin(s, pin) {
       if (!navigator.onLine) throw new StoreError('offline');
       const user = auth.currentUser;
@@ -181,7 +209,7 @@ async function cloudStore(cfg) {
       catch (e) { if (!/requires-recent-login/.test(e.code)) throw mapAuth(e); await reauth(); await A.updatePassword(user, authPw); }
       try {
         const b = F.writeBatch(db);
-        b.update(F.doc(db, 'perfiles', s.p.id), { salt, iter: ITER });
+        b.update(pRef(s.p.id), { salt, iter: ITER });
         b.set(kRef(s.p.id), { id: '_key', ...wrapped });
         await withTimeout(b.commit(), 15000);
       } catch (e) { await A.updatePassword(user, s.authPw).catch(() => {}); throw new StoreError('offline'); }
@@ -193,10 +221,10 @@ async function cloudStore(cfg) {
       const all = [...ids, '_key'];
       for (let i = 0; i < all.length; i += 400) {
         const b = F.writeBatch(db);
-        all.slice(i, i + 400).forEach(id => b.delete(F.doc(db, 'perfiles', s.p.id, 'items', id)));
+        all.slice(i, i + 400).forEach(id => b.delete(iRef(s.p.id, id)));
         await withTimeout(b.commit(), 20000);
       }
-      await withTimeout(F.deleteDoc(F.doc(db, 'perfiles', s.p.id)), 15000);
+      await withTimeout(F.deleteDoc(pRef(s.p.id)), 15000);
       try { await A.deleteUser(user); }
       catch { await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(email(s.p), s.authPw)).then(() => A.deleteUser(user)).catch(() => {}); }
     },

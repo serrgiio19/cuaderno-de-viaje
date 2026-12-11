@@ -1,5 +1,6 @@
 // Plan de estudio: la interfaz
 import { openStore, rid, hasPasskey, removePasskey, passkeyAvailable, enablePasskey, passkeySecret } from './store.js';
+import { parsePlan, hm } from './dictado.js';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -20,6 +21,7 @@ const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct
 const dow = s => (pd(s).getDay() + 6) % 7;
 const monday = s => addD(s, -dow(s));
 const fdate = s => { const d = pd(s); return d.getDate() + ' ' + MES[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''); };
+const toM = h => { const [a, b] = String(h || '0:0').split(':').map(Number); return (a || 0) * 60 + (b || 0); };
 const flong = s => { const d = pd(s); return DIASL[dow(s)] + ', ' + d.getDate() + ' de ' + MESL[d.getMonth()]; };
 const COLS = [['#f2c200', 'Amarillo'], ['#ff5c8a', 'Rosa'], ['#26b36f', 'Verde'], ['#ff8a1f', 'Naranja'], ['#3d7bff', 'Azul'], ['#9b5cff', 'Violeta'], ['#00aec2', 'Turquesa'], ['#d94a38', 'Rojo']];
 const ST = ['Sin empezar', 'En estudio', 'Estudiado', 'Dominado'];
@@ -38,7 +40,9 @@ const P = { list: [], ready: false, cur: null, unsub: null, own: false };
 const GK = 'plan-estudio-grupo';
 let G = null; // código del grupo (solo con Firebase)
 const LK = { mode: 'list', pick: null, busy: false, gtry: '' };
-const S = { docs: {}, demo: false, touched: false, loaded: false, view: 'hoy', filter: '', calM: today().slice(0, 7), sel: today(), day: today(), showBlocks: lsGet('pde-bloques') !== '0' };
+const CALV = ['dia', 'semana', 'mes'];
+const S = { docs: {}, demo: false, touched: false, loaded: false, view: 'hoy', filter: '', calM: today().slice(0, 7), sel: today(), day: today(), showBlocks: lsGet('pde-bloques') !== '0',
+  calV: CALV.includes(lsGet('pde-calv')) ? lsGet('pde-calv') : innerWidth < 700 ? 'dia' : 'semana', tgTop: null };
 const pend = {};
 const list = k => Object.values(S.docs).filter(d => d.kind === k);
 const DEF = { mode: 'uni', goal: 20, focus: 25, brk: 5, longBrk: 15, every: 4, lockMin: 10, notify: false, lastBackup: null };
@@ -69,6 +73,12 @@ function plannedMin(d) {
     + list('event').filter(e => e.type === 'estudio' && eventOn(e, d)).reduce((a, e) => a + (+e.min || 0), 0);
 }
 
+// Mini objetivos: del día (sueltos o de una sesión del plan) o de la semana (con la fecha de su lunes)
+const goalsOn = d => list('goal').filter(g => g.scope === 'day' && g.date === d).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+const goalsWeek = mon => list('goal').filter(g => g.scope === 'week' && g.date === mon).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+const goalsEv = (id, d) => goalsOn(d).filter(g => g.ev === id);
+const gCount = gs => gs.length ? gs.filter(g => g.done).length + '/' + gs.length : '';
+
 /* ---------- limpiar lo que llega de una copia ----------
    Una copia puede venir de otra persona o estar dañada: solo se aceptan los campos conocidos, con su tipo. */
 const IDRX = /^[a-z0-9_-]{1,40}$/i;
@@ -96,6 +106,7 @@ function cleanDoc(o) {
     case 'block': return { id, kind: k, day: cInt(o.day, 0, 6, 0), start: cTime(o.start) || '17:00', min: cInt(o.min, 5, 1440, 60), subj: cRef(o.subj), note: cStr(o.note, 300) };
     case 'test': { if (!cDate(o.date)) return null; const n = cInt(o.n, 1, 10000, 1), ok = cInt(o.ok, 0, n, 0), ko = cInt(o.ko, 0, n - ok, 0);
       return { id, kind: k, title: cStr(o.title, 200) || 'Test', date: o.date, topic: cRef(o.topic), subj: cRef(o.subj), n, ok, ko, pen: cOne(o.pen, PEN.map(x => x[0]), 'p0') }; }
+    case 'goal': return !cDate(o.date) ? null : { id, kind: k, text: cStr(o.text, 300) || 'Objetivo', date: o.date, scope: cOne(o.scope, ['day', 'week'], 'day'), done: o.done === true, ev: cRef(o.ev), subj: cRef(o.subj), ts: cNum(o.ts, 0, 1e14) || 0 };
     case 'card': return { id, kind: k, topic: cRef(o.topic), subj: cRef(o.subj), q: cStr(o.q, 2000) || '?', a: cStr(o.a, 5000), step: cInt(o.step, 0, INT.length - 1, 0), reviews: cInt(o.reviews, 0, 9999, 0), next: cDate(o.next) };
     default: return null;
   }
@@ -177,6 +188,14 @@ function demo(mode) {
     add({ id: 'ev2', kind: 'event', type: 'estudio', title: 'Grupo de estudio en la biblioteca', date: addD(t, 1), time: '18:00', min: 120, subj: 'sj0' });
     add({ id: 'ev3', kind: 'event', type: 'fecha', title: 'Clase de Microeconomía', date: addD(t, -dow(t)), time: '09:00', repeat: 'weekly', until: addD(t, 45) });
   }
+  // Mini objetivos de ejemplo: los de hoy, uno en la primera sesión del horario, y los de la semana
+  const tb = Object.values(D).filter(o => o.kind === 'block' && o.day === dow(t)).sort((a, b) => a.start.localeCompare(b.start))[0];
+  const GL = mode === 'opo'
+    ? [['Test del tema 9: 50 preguntas, menos de 10 fallos', 1, tb], ['Esquema de los plazos de recurso', 0, tb], ['Repasar las tarjetas pendientes', 0]]
+    : [['Hacer los ejercicios 1 a 6 de la hoja de Estadística', 1, tb], ['Esquema de la demanda y la elasticidad', 0, tb], ['Repasar las tarjetas pendientes', 0]];
+  GL.forEach(([text, done, b], i) => add({ id: 'go' + i, kind: 'goal', text, date: t, scope: 'day', done: !!done, ev: b?.id || '', subj: b?.subj || '', ts: i }));
+  (mode === 'opo' ? ['Terminar la segunda vuelta al Bloque II', 'Hacer un simulacro completo con tiempo'] : ['Acabar el tema 5 de Estadística', 'Pasar a limpio los apuntes de Mercantil'])
+    .forEach((text, i) => add({ id: 'gw' + i, kind: 'goal', text, date: monday(t), scope: 'week', done: false, ev: '', subj: '', ts: i }));
   return D;
 }
 
@@ -433,21 +452,22 @@ setInterval(tTick, 500);
 function fieldHtml(f) {
   const id = 'f_' + f.k, v = f.value ?? '';
   if (f.type === 'select') return `<label for="${id}">${esc(f.label)}<select id="${id}" name="${f.k}">${f.options.map(o => `<option value="${esc(o[0])}" ${String(o[0]) === String(v) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>`;
+  if (f.type === 'check') return `<label class="ckl"><input type="checkbox" class="chk" id="${id}" name="${f.k}" ${v ? 'checked' : ''}><span>${f.html || esc(f.label)}</span></label>`;
   if (f.type === 'textarea') return `<label for="${id}">${esc(f.label)}<textarea id="${id}" name="${f.k}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea></label>`;
   return `<label for="${id}">${esc(f.label)}<input id="${id}" name="${f.k}" type="${f.type || 'text'}" value="${esc(v)}" ${f.req ? 'required' : ''} ${f.type === 'number' ? `min="${f.min ?? 0}" ${f.max != null ? `max="${f.max}"` : ''} step="any" inputmode="decimal"` : ''} ${f.type === 'password' ? 'autocomplete="off"' : ''} placeholder="${esc(f.ph || '')}"></label>`;
 }
-function ask({ title, text, fields = [], ok = 'Guardar', danger, html = '' }) {
+function ask({ title, text, fields = [], ok = 'Guardar', danger, html = '', alt }) {
   return new Promise(res => {
     const d = $('#dlg'); let done = false;
-    d.innerHTML = `<form><h3>${esc(title)}</h3>${text ? `<p class="mut">${esc(text)}</p>` : ''}${html}${fields.map(fieldHtml).join('')}<div class="acts">${danger ? `<button type="button" class="btn del" data-v="del">${esc(danger)}</button>` : ''}<span class="sp"></span><button type="button" class="btn" data-v="no">Cancelar</button><button class="btn pri">${esc(ok)}</button></div></form>`;
+    d.innerHTML = `<form><h3>${esc(title)}</h3>${text ? `<p class="mut">${esc(text)}</p>` : ''}${html}${fields.map(fieldHtml).join('')}<div class="acts">${danger ? `<button type="button" class="btn del" data-v="del">${esc(danger)}</button>` : ''}<span class="sp"></span>${alt ? `<button type="button" class="btn" data-v="alt">${esc(alt)}</button>` : ''}<button type="button" class="btn" data-v="no">Cancelar</button><button class="btn pri">${esc(ok)}</button></div></form>`;
     const f = d.querySelector('form');
     const fin = v => { if (done) return; done = true; d.onclose = null; if (d.open) d.close(); res(v); };
     f.onsubmit = e => {
       e.preventDefault(); const o = {};
-      fields.forEach(x => { const el = f.elements[x.k]; o[x.k] = x.type === 'number' ? num(el.value) : x.type === 'password' ? el.value : el.value.trim(); });
+      fields.forEach(x => { const el = f.elements[x.k]; o[x.k] = x.type === 'number' ? num(el.value) : x.type === 'check' ? el.checked : x.type === 'password' ? el.value : el.value.trim(); });
       fin(o);
     };
-    f.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => fin(b.dataset.v === 'del' ? 'del' : null));
+    f.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => fin(b.dataset.v === 'del' || b.dataset.v === 'alt' ? b.dataset.v : null));
     // El aviso de cierre de la ventana anterior llega un instante después: si la ventana ya está abierta otra vez, no es para esta
     d.onclose = () => { if (!d.open) fin(null); };
     if (!d.open) d.showModal();
@@ -463,7 +483,7 @@ let pendR = false;
 const busy = () => { const a = document.activeElement; return a && a.closest && a.closest('#view') && /INPUT|TEXTAREA/.test(a.tagName); };
 document.addEventListener('focusout', () => setTimeout(() => { if (pendR && !busy()) { pendR = false; render(true); } }, 60));
 const VIEWS = ['hoy', 'calendario', 'temario', 'semana', 'progreso', 'ajustes'];
-function route() { const h = location.hash.slice(1); S.view = VIEWS.includes(h) ? h : 'hoy'; render(true); }
+function route() { const h = location.hash.slice(1), v = VIEWS.includes(h) ? h : 'hoy'; if (v !== S.view) S.tgTop = null; S.view = v; render(true); }
 window.addEventListener('hashchange', route);
 function paintNet(meta) {
   const el = $('#net'); if (!el || !B) return;
@@ -489,6 +509,9 @@ function render(force) {
   try {
     v.innerHTML = backupNag() + ({ hoy: vHoy, calendario: vCal, temario: vTem, semana: vSem, progreso: vProg, ajustes: vAj })[S.view]();
     if (S.view === 'hoy') tPaint();
+    // La rejilla por horas conserva su scroll entre repintados; la primera vez va a lo primero del día
+    const tg = $('#tg');
+    if (tg) { if (S.tgTop == null) S.tgTop = Math.round(+tg.dataset.first * (parseFloat(getComputedStyle(tg).getPropertyValue('--hh')) || 48)); tg.scrollTop = S.tgTop; tg.addEventListener('scroll', () => { S.tgTop = tg.scrollTop; }, { passive: true }); }
   } catch (e) {
     console.error(e);
     v.innerHTML = `<section class="card nag"><p><b>Esta pantalla no se ha podido mostrar.</b> Puede que algún dato esté dañado. Prueba otra sección; si sigue pasando, descarga una copia en Ajustes y restaura una anterior.</p></section>`;
@@ -501,6 +524,20 @@ function backupNag() {
   if (!ref || diffD(ref, today()) < 30) return '';
   return `<div class="card nag"><p><b>${lb ? 'Hace ' + diffD(lb, today()) + ' días que no haces una copia de seguridad.' : 'Aún no has hecho ninguna copia de seguridad.'}</b> Si olvidas el PIN, es la única forma de no perderlo todo.</p><span class="acts"><button class="btn pri s" data-a="backup">Descargar copia</button><button class="btn s" data-a="nagoff">Ahora no</button></span></div>`;
 }
+
+/* ---------- mini objetivos ---------- */
+const MIC = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>';
+// Etiqueta de la sesión a la que pertenece un objetivo (si sigue existiendo)
+const evLab = id => { const e = S.docs[id]; if (!e) return ''; return e.kind === 'block' ? (e.start + ' · ' + sname(e.subj)) : e.kind === 'event' ? ((e.time ? e.time + ' · ' : '') + (e.title || sname(e.subj))) : ''; };
+function goalHtml(g, showEv = true) {
+  const ev = showEv && g.ev ? evLab(g.ev) : '';
+  return `<div class="goal ${g.done ? 'done' : ''}"><label><input type="checkbox" class="chk" data-goal="${g.id}" ${g.done ? 'checked' : ''}><span class="gtx">${esc(g.text)}${ev ? ` <span class="tag">${esc(ev)}</span>` : g.subj && showEv ? ' ' + smark(g.subj) : ''}</span></label><button class="gx" data-a="goaldel" data-id="${g.id}" aria-label="Borrar el objetivo ${esc(g.text)}">×</button></div>`;
+}
+const goalAdd = (date, scope, ev = '', ph = 'Nuevo objetivo: «20 preguntas del tema 4»…') => `<form class="gadd" data-date="${date}" data-scope="${scope}" data-ev="${esc(ev)}" data-k="${scope}:${date}:${esc(ev)}"><input name="g" maxlength="300" placeholder="${esc(ph)}" aria-label="Nuevo objetivo" autocomplete="off"><button class="btn s">Añadir</button></form>`;
+const gBar = gs => { if (!gs.length) return ''; const n = gs.filter(g => g.done).length; return `<div class="gbar"><div class="bar"><i style="width:${n / gs.length * 100}%;background:${n === gs.length ? 'var(--ok)' : 'var(--band)'}"></i></div><span class="sm"><b>${n} de ${gs.length}</b>${n === gs.length ? ' · ¡todo hecho!' : ''}</span></div>`; };
+const goalsList = gs => gs.length ? `<div class="gls">${gs.map(g => goalHtml(g)).join('')}</div>` : '';
+// Objetivos sin terminar de los últimos 14 días, para pasarlos a hoy
+const stale = () => { const t = today(), from = addD(t, -14); return list('goal').filter(g => g.scope === 'day' && !g.done && g.date < t && g.date >= from); };
 
 function vHoy() {
   const t = today(), L = Lb(), st = set(), mb = minsBy();
@@ -529,6 +566,8 @@ function vHoy() {
   const opo = st.mode === 'opo' ? (() => { const tp = topics(); if (!tp.length) return ''; const k = Math.min(...tp.map(passes)), n = tp.filter(x => passes(x) > k).length; return `<div><span class="mut sm">Vuelta al temario</span><b>${k + 1}.ª</b><span class="sm mut">${n} de ${tp.length} temas</span></div>`; })() : '';
   const recent = list('sess').sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 6);
   const last = T.lastSess && S.docs[T.lastSess];
+  const gToday = goalsOn(t), tGoals = T.ev && T.evDay === t && S.docs[T.ev] ? goalsEv(T.ev, t) : null, old = stale();
+  const wGoals = goalsWeek(wkStart), wAll = [...wGoals, ...list('goal').filter(g => g.scope === 'day' && g.date >= wkStart && g.date <= addD(wkStart, 6))];
   return `<div class="grid hoy"><div class="grid lcol" style="align-content:start">
   <section class="card">
     <div class="hd"><h2>Sesión de estudio</h2><span class="seg">${presets.map(p => `<button data-a="preset" data-id="${p[0]}" aria-pressed="${T.preset === p[0]}">${p[1]}</button>`).join('')}</span></div>
@@ -537,6 +576,7 @@ function vHoy() {
     <div class="ff"><label for="tsubj">${L.S}<select id="tsubj">${sOpts('Elige ' + L.s).map(o => `<option value="${esc(o[0])}" ${o[0] === T.subj ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>
       <label for="ttopic">Tema<select id="ttopic">${tOpts(T.subj || '__none').map(o => `<option value="${esc(o[0])}" ${o[0] === T.topic ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label></div>
     <div class="acts"><button class="btn pri" id="tgo" data-a="tgo" style="flex:1">Empezar</button><button class="btn" id="tstop" data-a="tstop">Terminar y guardar</button></div>
+    ${tGoals ? `<div class="tgoals"><h3>Objetivos de esta sesión <span class="tag">${esc(evLab(T.ev))}</span></h3>${goalsList(tGoals.map(g => ({ ...g, ev: '' })))}${goalAdd(t, 'day', T.ev, 'Añade un objetivo para esta sesión')}</div>` : ''}
     ${last ? `<p class="saved">Guardado: <b>${fmtMin(last.min)}</b> de ${esc(sname(last.subj))}${last.note ? ' · ' + esc(last.note) : ''}. <button class="lnk" data-a="sessnote" data-id="${last.id}">${last.note ? 'Cambiar nota' : '¿Qué has hecho? Añade una nota'}</button></p>` : ''}
     <p class="sm mut" style="margin-top:12px">Hoy llevas <b>${fmtMin(mb[t] || 0)}</b>${plannedMin(t) ? ' de ' + fmtMin(plannedMin(t)) + ' planificados' : ''}. <button class="lnk" data-a="addsess">Apuntar tiempo a mano</button></p>
   </section>
@@ -544,20 +584,26 @@ function vHoy() {
     ${recent.length ? recent.map(s => `<div class="li"><span class="tag">${s.date === t ? 'hoy' : fdate(s.date)}</span><span class="nm">${smark(s.subj)} <span class="sm mut">${esc([S.docs[s.topic]?.name, s.note].filter(Boolean).join(' · '))}</span></span><span style="white-space:nowrap;font-weight:600">${fmtMin(s.min)}</span><button class="btn s" data-a="editsess" data-id="${s.id}">Editar</button></div>`).join('') : '<div class="empty">Cuando termines una sesión aparecerá aquí.</div>'}
   </section></div>
   <div class="grid" style="align-content:start">
+    <section class="card"><div class="hd"><h2>Objetivos de hoy</h2><span class="acts"><button class="btn s" data-a="gsuggest" data-id="${t}">Sugerir</button><button class="btn s mic" data-a="dictar">${MIC}Dictar mi plan</button></span></div>
+      ${gToday.length ? gBar(gToday) + goalsList(gToday) : '<div class="empty">Ponte dos o tres metas pequeñas y concretas para hoy: «hacer 20 preguntas del tema 4», «esquema del tema 2»… Al tacharlas verás cuánto llevas.</div>'}
+      ${old.length ? `<p class="sm" style="margin-top:10px">Tienes ${old.length === 1 ? 'un objetivo' : old.length + ' objetivos'} sin terminar de días anteriores. <button class="lnk" data-a="gcarry">Pasar${old.length === 1 ? 'lo' : 'los'} a hoy</button></p>` : ''}
+      ${goalAdd(t, 'day')}
+    </section>
     <section class="card"><div class="hd"><h2>Próximo examen</h2><button class="lnk" data-a="go" data-id="calendario">Ver calendario</button></div>${exH}</section>
     <section class="card"><div class="hd"><h2>Repasos para hoy${dl.length ? ' · ' + dl.length : ''}</h2>${dc.length ? `<button class="btn hl s" data-a="study">Tarjetas · ${dc.length}</button>` : ''}</div>
       ${dl.length ? dl.slice(0, 6).map(x => { const o = diffD(x.next, t); return `<div class="li"><span class="nm"><b>${esc(tname(x))}</b>${weak.has(x.id) ? ' <span class="pill">flojo</span>' : ''}<br><span class="sm">${smark(x.subj)}</span> <span class="tag ${o > 0 ? 'late' : ''}">${o > 0 ? 'pendiente desde hace ' + o + (o === 1 ? ' día' : ' días') : 'toca hoy'}</span></span><span class="acts"><button class="btn hl s" data-a="rev" data-id="${x.id}">Repasado</button><button class="btn s" data-a="hard" data-id="${x.id}">Me costó</button></span></div>`; }).join('') + (dl.length > 6 ? `<p class="sm mut">Y ${dl.length - 6} más en el temario.</p>` : '') : `<div class="empty">Nada que repasar hoy.${(() => { const n = topics().filter(x => x.next && x.next > t).sort((a, b) => a.next.localeCompare(b.next))[0]; return n ? ' Siguiente repaso: ' + esc(n.name) + ', el ' + fdate(n.next) + '.' : ' Marca un tema como estudiado y la app te avisará cuándo repasarlo.'; })()}</div>`}
     </section>
     <section class="card"><div class="hd"><h2>Plan de hoy</h2><button class="lnk" data-a="addev" data-id="estudio">Planificar sesión</button></div>
-      ${plan.length ? plan.map(b => `<div class="blk"><span class="h">${esc(b.h || '—')}</span><span class="x">${b.subj ? smark(b.subj) + ' ' : ''}${b.min ? '<span class="tag">' + fmtMin(b.min) + '</span>' : ''}<br><span class="sm ${b.k === 'fecha' ? '' : 'mut'}">${esc(b.k === 'block' ? (b.note || 'Horario semanal') : b.lab)}</span></span>${b.k !== 'fecha' ? `<button class="btn s" data-a="startb" data-id="${b.id}">Empezar</button>` : ''}</div>`).join('') : '<div class="empty">Hoy no tienes nada planificado.</div>'}
+      ${plan.length ? plan.map(b => { const gs = b.k === 'fecha' ? [] : goalsEv(b.id, t); return `<div class="blk"><span class="h">${esc(b.h || '—')}</span><span class="x">${b.subj ? smark(b.subj) + ' ' : ''}${b.min ? '<span class="tag">' + fmtMin(b.min) + '</span>' : ''}<br><span class="sm ${b.k === 'fecha' ? '' : 'mut'}">${esc(b.k === 'block' ? (b.note || 'Horario semanal') : b.lab)}</span>${b.k !== 'fecha' ? `<br><span class="sm">${gs.length ? 'Objetivos: <b>' + gCount(gs) + '</b> · ' : ''}<button class="lnk" data-a="goalfor" data-id="${b.id}">+ objetivo</button></span>` : ''}</span>${b.k !== 'fecha' ? `<button class="btn s" data-a="startb" data-id="${b.id}">Empezar</button>` : ''}</div>`; }).join('') : '<div class="empty">Hoy no tienes nada planificado. <button class="lnk" data-a="dictar">Dicta tu plan</button> o <button class="lnk" data-a="go" data-id="calendario">ábrelo en el calendario</button>.</div>'}
       ${tasks.length ? `<h3 style="margin:16px 0 4px">Tareas</h3>${tasks.map(x => `<div class="li"><button class="st" data-a="task" data-id="${x.id}">Marcar hecha</button><span class="nm">${esc(x.text)}</span>${x.due ? `<span class="tag ${x.due < t ? 'late' : ''}">${x.due === t ? 'hoy' : fdate(x.due)}</span>` : ''}</div>`).join('')}` : ''}
     </section>
   </div></div>
   <section class="card"><div class="hd"><h2>Esta semana</h2><button class="lnk" data-a="go" data-id="ajustes">Cambiar objetivo</button></div>
-    <div class="stat"><div><span class="mut sm">Estudiado</span><b>${fmtMin(wm)}</b><span class="sm mut">de ${st.goal} h de objetivo</span></div><div><span class="mut sm">${left ? 'Te faltan' : 'Objetivo'}</span><b>${left ? fmtMin(left) : 'Cumplido'}</b><span class="sm mut">${left ? 'en ' + dleft + (dleft === 1 ? ' día' : ' días') : '¡bien hecho!'}</span></div><div><span class="mut sm">Plan cumplido</span><b>${wpUntil ? Math.round(wmUntil / wpUntil * 100) + ' %' : '—'}</b><span class="sm mut">${wpUntil ? fmtMin(wmUntil) + ' de ' + fmtMin(wpUntil) + ' hasta hoy' : 'sin plan esta semana'}</span></div><div><span class="mut sm">Racha</span><b>${streak} ${streak === 1 ? 'día' : 'días'}</b><span class="sm mut">seguidos estudiando</span></div>${opo}</div>
+    <div class="stat"><div><span class="mut sm">Estudiado</span><b>${fmtMin(wm)}</b><span class="sm mut">de ${st.goal} h de objetivo</span></div><div><span class="mut sm">${left ? 'Te faltan' : 'Objetivo'}</span><b>${left ? fmtMin(left) : 'Cumplido'}</b><span class="sm mut">${left ? 'en ' + dleft + (dleft === 1 ? ' día' : ' días') : '¡bien hecho!'}</span></div><div><span class="mut sm">Plan cumplido</span><b>${wpUntil ? Math.round(wmUntil / wpUntil * 100) + ' %' : '—'}</b><span class="sm mut">${wpUntil ? fmtMin(wmUntil) + ' de ' + fmtMin(wpUntil) + ' hasta hoy' : 'sin plan esta semana'}</span></div><div><span class="mut sm">Racha</span><b>${streak} ${streak === 1 ? 'día' : 'días'}</b><span class="sm mut">seguidos estudiando</span></div><div><span class="mut sm">Objetivos</span><b>${wAll.length ? wAll.filter(g => g.done).length + ' de ' + wAll.length : '—'}</b><span class="sm mut">${wAll.length ? 'cumplidos esta semana' : 'ninguno esta semana'}</span></div>${opo}</div>
     <div class="bar" style="margin-bottom:18px"><i style="width:${Math.min(100, goal ? wm / goal * 100 : 0)}%;background:var(--band)"></i></div>
     <div class="two"><div>${Object.keys(bys).length ? Object.entries(bys).sort((a, b) => b[1] - a[1]).map(([k, m]) => `<div class="brow"><span>${smark(k)}</span><div class="bar"><i style="width:${m / bmax * 100}%;background:${esc(sc(k))}"></i></div><span>${fmtMin(m)}</span></div>`).join('') : '<div class="empty">Esta semana aún no hay sesiones.</div>'}</div>
     <div><div class="heat" role="img" aria-label="Minutos estudiados cada día en las últimas 18 semanas">${heat}</div><p class="sm mut" style="margin-top:8px">Últimas 18 semanas, de lunes a domingo. Más oscuro, más horas.</p></div></div>
+    <h3 style="margin:20px 0 4px">Objetivos de la semana</h3>${wGoals.length ? goalsList(wGoals) : '<p class="sm mut">Metas para toda la semana: «terminar el tema 5», «hacer un simulacro»…</p>'}${goalAdd(wkStart, 'week', '', 'Nuevo objetivo para esta semana')}
   </section>`;
 }
 
@@ -570,27 +616,87 @@ function dayItems(d, withBlocks = true) {
   if (withBlocks) list('block').filter(b => +b.day === dow(d)).forEach(b => it.push({ k: 'block', c: sc(b.subj), lab: sname(b.subj), h: b.start, a: 'editblock', id: b.id, min: b.min, subj: b.subj, note: b.note }));
   return it.sort((a, b) => (a.h || '00').localeCompare(b.h || '00'));
 }
-function vCal() {
-  const t = today(), [y, m] = S.calM.split('-').map(Number), first = ymd(new Date(y, m - 1, 1)), start = monday(first), mb = minsBy();
-  const rows = Math.ceil((dow(first) + new Date(y, m, 0).getDate()) / 7);
-  let cells = '';
-  for (let i = 0; i < rows * 7; i++) {
-    const d = addD(start, i), it = dayItems(d, S.showBlocks), mm = mb[d] || 0;
-    cells += `<button class="cd ${d.slice(0, 7) !== S.calM ? 'out' : ''} ${d === t ? 'td' : ''}" data-a="sel" data-id="${d}" aria-pressed="${d === S.sel}" aria-label="${flong(d)}${it.length ? ', ' + it.length + ' anotaciones' : ''}"><span class="n">${pd(d).getDate()}</span><span class="evs">${it.slice(0, 3).map(x => `<span class="ev ${x.k === 'block' ? 'blkev' : x.k === 'fecha' ? 'fx' : ''}" style="--c:${esc(x.c)}">${x.h && x.k !== 'block' ? esc(x.h) + ' ' : ''}${esc(x.lab)}</span>`).join('')}${it.length > 3 ? `<span class="ev" style="--c:var(--line)">+${it.length - 3}</span>` : ''}</span>${mm ? `<span class="m">${fmtMin(mm)}</span>` : ''}</button>`;
-  }
-  const sel = S.sel, its = dayItems(sel), ss = list('sess').filter(s => s.date === sel), pm = plannedMin(sel), sm = ss.reduce((a, s) => a + (+s.min || 0), 0);
-  const exams = list('exam').sort((a, b) => a.date.localeCompare(b.date)), tasks = list('task').sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9'));
-  return `<div class="grid calw">
-  <section class="card"><div class="calh"><h2>${MESL[m - 1]} ${y}</h2><span class="acts"><button class="btn s" data-a="mon" data-id="-1" aria-label="Mes anterior">‹</button><button class="btn s" data-a="mon" data-id="0">Hoy</button><button class="btn s" data-a="mon" data-id="1" aria-label="Mes siguiente">›</button></span></div>
-    <div class="cg">${DIAS.map(d => `<span class="dh">${d}</span>`).join('')}${cells}</div>
-    <div class="leg"><span><i class="dot" style="--c:${KC.exam}"></i>Examen</span><span><i class="dot" style="--c:${KC.fecha}"></i>Fecha importante</span><span><i class="dot" style="--c:var(--heat)"></i>Sesión planificada (color de la ${Lb().s})</span><span><i class="dot" style="--c:${KC.task}"></i>Tarea</span><span class="sp"></span><button class="lnk" data-a="blocks">${S.showBlocks ? 'Ocultar' : 'Mostrar'} el horario semanal</button></div>
-  </section>
-  <section class="card"><h2 style="font-size:26px">${flong(sel)}</h2><p class="mut sm" style="margin:4px 0 12px">${sel === t ? 'Hoy' : sel < t ? 'Hace ' + diffD(sel, t) + ' días' : 'Dentro de ' + diffD(t, sel) + ' días'}${pm || sm ? ' · ' + (pm ? 'planificado ' + fmtMin(pm) : 'sin plan') + (sel <= t ? ', estudiado ' + fmtMin(sm) : '') : ''}</p>
+// Título de la vista: «diciembre 2026», «14 – 20 de diciembre de 2026», «Lunes, 14 de diciembre»
+function calTitle() {
+  const v = S.calV, sel = S.sel, y0 = new Date().getFullYear();
+  if (v === 'mes') { const [y, m] = S.calM.split('-').map(Number); return MESL[m - 1] + ' ' + y; }
+  if (v === 'dia') { const y = pd(sel).getFullYear(); return flong(sel) + (y !== y0 ? ' de ' + y : ''); }
+  const a = pd(monday(sel)), b = pd(addD(monday(sel), 6));
+  return a.getMonth() === b.getMonth() ? `${a.getDate()} – ${b.getDate()} de ${MESL[b.getMonth()]} de ${b.getFullYear()}` : `${a.getDate()} ${MES[a.getMonth()]}${a.getFullYear() !== b.getFullYear() ? ' ' + a.getFullYear() : ''} – ${b.getDate()} ${MES[b.getMonth()]} ${b.getFullYear()}`;
+}
+// Rejilla por horas, como un calendario de pared: un día o una semana
+function tgrid(days) {
+  const t = today(), mb = minsBy(), now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
+  const cols = days.map(d => {
+    const all = [], tim = [];
+    dayItems(d, S.showBlocks).forEach(x => {
+      if (x.h && x.k !== 'task') { const st = toM(x.h); tim.push({ ...x, s: st, e: Math.min(1440, st + (+x.min || (x.k === 'exam' ? 120 : 60))) }); }
+      else all.push(x);
+    });
+    // Los que se pisan se reparten el ancho
+    tim.sort((a, b) => a.s - b.s || b.e - a.e);
+    let grp = [], end = -1;
+    const flush = () => { const ends = []; grp.forEach(x => { let i = ends.findIndex(e => e <= x.s); if (i < 0) { i = ends.length; ends.push(0); } ends[i] = x.e; x.col = i; }); grp.forEach(x => x.nc = ends.length); grp = []; };
+    tim.forEach(x => { if (grp.length && x.s >= end) { flush(); end = -1; } grp.push(x); end = Math.max(end, x.e); }); if (grp.length) flush();
+    return { d, all, tim };
+  });
+  let h0 = 8, h1 = 22;
+  cols.forEach(c => c.tim.forEach(x => { h0 = Math.min(h0, Math.floor(x.s / 60)); h1 = Math.max(h1, Math.ceil(x.e / 60)); }));
+  h1 = Math.min(24, Math.max(h1, h0 + 1));
+  // Dónde empieza el scroll: la primera cosa del día, o la hora actual si es hoy
+  const firsts = cols.flatMap(c => c.tim.map(x => x.s)); if (days.includes(t)) firsts.push(nowM - 60);
+  const first = Math.max(0, ((firsts.length ? Math.min(...firsts) : 8 * 60) / 60) - h0 - .5);
+  const hh = n => `calc(var(--hh) * ${n.toFixed(3)})`;
+  const chip = (x, d) => `<button class="tg-chip k-${x.k}" style="--c:${esc(x.c)}" data-a="${x.a}" data-id="${x.id}" data-d="${d}">${esc(x.lab)}</button>`;
+  const evb = (x, d) => {
+    const gs = x.k === 'estudio' || x.k === 'block' ? goalsEv(x.id, d) : [], main = x.k === 'block' ? sname(x.subj) : x.lab;
+    const sub = hm(x.s) + '–' + hm(x.e % 1440) + (x.k === 'estudio' && x.subj && !main.includes(sname(x.subj)) ? ' · ' + sname(x.subj) : x.k === 'block' ? ' · horario' : '') + (gs.length ? ' · ✓ ' + gCount(gs) : '');
+    return `<button class="tg-ev k-${x.k}" data-a="${x.a}" data-id="${x.id}" data-d="${d}" title="${esc(main + ' · ' + sub)}" style="--c:${esc(x.c)};top:${hh(x.s / 60 - h0)};height:calc(${hh((x.e - x.s) / 60)} - 2px);left:calc(${(x.col / x.nc * 100).toFixed(2)}% + 1px);width:calc(${(100 / x.nc).toFixed(2)}% - 4px)"><b>${esc(main)}</b><span>${esc(sub)}</span></button>`;
+  };
+  const n = days.length;
+  return `<div class="tg" id="tg" data-n="${n}" data-first="${first.toFixed(2)}" style="--n:${n}">
+    <div class="tg-top"><span class="tg-c"></span>${cols.map(c => { const gs = goalsOn(c.d), m = mb[c.d] || 0; return `<button class="tg-dh ${c.d === t ? 'td' : ''}" data-a="seld" data-id="${c.d}" aria-pressed="${n > 1 && c.d === S.sel}" aria-label="${flong(c.d)}"><span class="w">${n > 1 ? DIAS[dow(c.d)] : DIASL[dow(c.d)]}</span><span class="n">${pd(c.d).getDate()}</span>${m || gs.length ? `<small>${m ? fmtMin(m) : ''}${m && gs.length ? ' · ' : ''}${gs.length ? '✓ ' + gCount(gs) : ''}</small>` : ''}</button>`; }).join('')}
+      <span class="tg-c tg-al">todo el día</span>${cols.map(c => `<div class="tg-ad">${c.all.map(x => chip(x, c.d)).join('')}</div>`).join('')}</div>
+    <div class="tg-body" style="height:${hh(h1 - h0)}"><div class="tg-hours">${Array.from({ length: h1 - h0 }, (_, i) => `<span style="top:${hh(i)}">${pad(h0 + i)}:00</span>`).join('')}</div>
+      ${cols.map(c => `<div class="tg-col ${c.d === t ? 'td' : ''}" data-a="slot" data-id="${c.d}" data-h0="${h0}" data-h1="${h1}" title="Toca un hueco para planificar una sesión">${c.tim.map(x => evb(x, c.d)).join('')}${c.d === t && nowM >= h0 * 60 && nowM < h1 * 60 ? `<i class="tg-now" style="top:${hh(nowM / 60 - h0)}"></i>` : ''}</div>`).join('')}</div>
+  </div>`;
+}
+function dayPanel(sel) {
+  const t = today(), its = dayItems(sel), ss = list('sess').filter(s => s.date === sel), pm = plannedMin(sel), sm = ss.reduce((a, s) => a + (+s.min || 0), 0), gs = goalsOn(sel);
+  return `<section class="card"><h2 style="font-size:26px">${flong(sel)}</h2><p class="mut sm" style="margin:4px 0 12px">${sel === t ? 'Hoy' : sel < t ? 'Hace ' + diffD(sel, t) + (diffD(sel, t) === 1 ? ' día' : ' días') : 'Dentro de ' + diffD(t, sel) + (diffD(t, sel) === 1 ? ' día' : ' días')}${pm || sm ? ' · ' + (pm ? 'planificado ' + fmtMin(pm) : 'sin plan') + (sel <= t ? ', estudiado ' + fmtMin(sm) : '') : ''}</p>
     ${pm && sel <= t ? `<div class="bar" style="margin-bottom:12px"><i style="width:${Math.min(100, sm / pm * 100)}%;background:${sm >= pm ? 'var(--ok)' : 'var(--band)'}"></i></div>` : ''}
-    ${its.length ? its.map(x => `<div class="blk"><span class="h">${esc(x.h || '·')}</span><span class="x"><span class="dot" style="--c:${esc(x.c)}"></span> ${esc(x.lab)}${x.min ? ' <span class="tag">' + fmtMin(x.min) + '</span>' : ''}${x.k === 'block' ? '<br><span class="tag">Horario semanal</span>' : x.rep ? '<br><span class="tag">Cada semana</span>' : ''}</span><button class="btn s" data-a="${x.a}" data-id="${x.id}" data-d="${sel}">Editar</button></div>`).join('') : '<div class="empty">Nada anotado este día.</div>'}
+    ${S.calV === 'dia' ? '' : its.length ? its.map(x => `<div class="blk"><span class="h">${esc(x.h || '·')}</span><span class="x"><span class="dot" style="--c:${esc(x.c)}"></span> ${esc(x.lab)}${x.min ? ' <span class="tag">' + fmtMin(x.min) + '</span>' : ''}${x.k === 'block' ? '<br><span class="tag">Horario semanal</span>' : x.rep ? '<br><span class="tag">Cada semana</span>' : ''}</span><button class="btn s" data-a="${x.a}" data-id="${x.id}" data-d="${sel}">Editar</button></div>`).join('') : '<div class="empty">Nada anotado este día.</div>'}
+    <h3 style="margin:16px 0 4px">Objetivos${gs.length ? ' · ' + gCount(gs) : ''}</h3>${gs.length ? gBar(gs) + goalsList(gs) : ''}${goalAdd(sel, 'day')}
+    <p style="margin-top:6px"><button class="lnk sm" data-a="gsuggest" data-id="${sel}">Sugerir objetivos</button></p>
     ${ss.length ? `<h3 style="margin:16px 0 4px">Estudiado · ${fmtMin(sm)}</h3>${ss.map(s => `<div class="li"><span class="nm">${smark(s.subj)} <span class="sm mut">${esc([S.docs[s.topic]?.name, s.note].filter(Boolean).join(' · '))}</span></span><b style="white-space:nowrap">${fmtMin(s.min)}</b><button class="btn s" data-a="editsess" data-id="${s.id}">Editar</button></div>`).join('')}` : ''}
     <div class="acts" style="margin-top:16px"><button class="btn pri s" data-a="addev" data-id="estudio">Sesión de estudio</button><button class="btn s" data-a="addev" data-id="fecha">Fecha importante</button><button class="btn s" data-a="addexam">Examen</button><button class="btn s" data-a="addtask">Tarea</button>${sel <= t ? '<button class="btn s" data-a="addsess">Tiempo estudiado</button>' : ''}</div>
-  </section></div>
+  </section>`;
+}
+function vCal() {
+  const t = today(), v = S.calV, mb = minsBy();
+  let main;
+  if (v === 'mes') {
+    const [y, m] = S.calM.split('-').map(Number), first = ymd(new Date(y, m - 1, 1)), start = monday(first);
+    const rows = Math.ceil((dow(first) + new Date(y, m, 0).getDate()) / 7);
+    let cells = '';
+    for (let i = 0; i < rows * 7; i++) {
+      const d = addD(start, i), it = dayItems(d, S.showBlocks), mm = mb[d] || 0;
+      cells += `<button class="cd ${d.slice(0, 7) !== S.calM ? 'out' : ''} ${d === t ? 'td' : ''}" data-a="sel" data-id="${d}" aria-pressed="${d === S.sel}" aria-label="${flong(d)}${it.length ? ', ' + it.length + ' anotaciones' : ''}"><span class="n">${pd(d).getDate()}</span><span class="evs">${it.slice(0, 3).map(x => `<span class="ev ${x.k === 'block' ? 'blkev' : x.k === 'fecha' ? 'fx' : ''}" style="--c:${esc(x.c)}">${x.h && x.k !== 'block' ? esc(x.h) + ' ' : ''}${esc(x.lab)}</span>`).join('')}${it.length > 3 ? `<span class="ev" style="--c:var(--line)">+${it.length - 3}</span>` : ''}</span>${mm ? `<span class="m">${fmtMin(mm)}</span>` : ''}</button>`;
+    }
+    main = `<div class="cg">${DIAS.map(d => `<span class="dh">${d}</span>`).join('')}${cells}</div>`;
+  } else main = tgrid(v === 'dia' ? [S.sel] : Array.from({ length: 7 }, (_, i) => addD(monday(S.sel), i)));
+  const wk = monday(S.sel), wg = goalsWeek(wk);
+  const exams = list('exam').sort((a, b) => a.date.localeCompare(b.date)), tasks = list('task').sort((a, b) => (a.done - b.done) || (a.due || '9').localeCompare(b.due || '9'));
+  // La semana ocupa todo el ancho, como en un calendario de pared; el día y el mes llevan el panel al lado
+  return `<div class="grid ${v === 'semana' ? '' : 'calw'}">
+  <section class="card"><div class="calh"><h2 class="${v === 'mes' ? 'cap' : ''}">${calTitle()}</h2><span class="acts"><span class="seg" role="group" aria-label="Vista del calendario">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes']].map(([k, l]) => `<button data-a="calv" data-id="${k}" aria-pressed="${v === k}">${l}</button>`).join('')}</span>
+      <span class="acts nv"><button class="btn s" data-a="calnav" data-id="-1" aria-label="${v === 'mes' ? 'Mes' : v === 'semana' ? 'Semana' : 'Día'} anterior">‹</button><button class="btn s" data-a="calnav" data-id="0">Hoy</button><button class="btn s" data-a="calnav" data-id="1" aria-label="${v === 'mes' ? 'Mes' : v === 'semana' ? 'Semana' : 'Día'} siguiente">›</button></span><button class="btn s mic" data-a="dictar">${MIC}Dictar</button></span></div>
+    ${main}
+    <div class="leg"><span><i class="dot" style="--c:${KC.exam}"></i>Examen</span><span><i class="dot" style="--c:${KC.fecha}"></i>Fecha importante</span><span><i class="dot" style="--c:var(--heat)"></i>Sesión planificada (color de la ${Lb().s})</span><span><i class="dot" style="--c:${KC.task}"></i>Tarea</span><span class="sp"></span><button class="lnk" data-a="blocks">${S.showBlocks ? 'Ocultar' : 'Mostrar'} el horario semanal</button></div>
+    ${v !== 'mes' ? '<p class="sm mut" style="margin-top:8px">Toca un hueco para planificar una sesión a esa hora, o toca una sesión para cambiarla.</p>' : ''}
+  </section>
+  <div class="grid ${v === 'semana' ? 'two' : ''}" style="align-content:start">${dayPanel(S.sel)}
+  ${v !== 'dia' ? `<section class="card"><h2>Objetivos de la semana</h2><p class="sm mut" style="margin:2px 0 8px">Del ${fdate(wk)} al ${fdate(addD(wk, 6))}</p>${wg.length ? gBar(wg) + goalsList(wg) : ''}${goalAdd(wk, 'week', '', 'Nuevo objetivo para esa semana')}</section>` : ''}</div></div>
   <div class="two">
   <section class="card"><div class="hd"><h2>Exámenes</h2><span class="acts"><button class="btn s" data-a="ics">Pasar a tu calendario</button><button class="btn s" data-a="addexam">Añadir</button></span></div>
     ${exams.length ? exams.map(e => { const d = diffD(t, e.date), np = list('event').filter(x => x.plan === e.id && x.date >= t).length; return `<div class="blk"><span class="h" style="width:4.2em">${d < 0 ? 'Hecho' : d === 0 ? 'Hoy' : d + ' d'}</span><span class="x"><b>${esc(e.name)}</b><br><span class="sm mut">${flong(e.date)}${e.time ? ' · ' + esc(e.time) : ''}${e.subj ? ' · ' + esc(sname(e.subj)) : ''}</span>${d > 1 ? `<br><button class="lnk sm" data-a="plan" data-id="${e.id}">${np ? 'Plan de estudio: ' + np + ' sesiones · rehacer' : 'Repartir los temas hasta el examen'}</button>` : ''}</span><button class="btn s" data-a="editexam" data-id="${e.id}">Editar</button></div>`; }).join('') : '<div class="empty">Añade tus exámenes y verás la cuenta atrás en Hoy.</div>'}
@@ -810,7 +916,7 @@ function icsText() {
   list('exam').filter(e => e.date >= t).forEach(e => ev(e.id, 'Examen: ' + e.name, e.date, e.time, 120, { alarms: ['-P1D', '-P7D'], desc: e.subj ? sname(e.subj) : '' }));
   list('event').filter(e => e.date >= t || (e.repeat === 'weekly' && (!e.until || e.until >= t))).forEach(e => ev(e.id, e.type === 'estudio' ? 'Estudiar: ' + (e.title || sname(e.subj)) : e.title, e.date, e.time, e.type === 'estudio' ? e.min : 60,
     // Sin hora es un evento de día entero: su final de repetición va también como día (si no, Google o Apple lo rechazan)
-    { rrule: e.repeat === 'weekly' ? 'FREQ=WEEKLY' + (e.until ? ';UNTIL=' + dd(e.until) + (e.time ? 'T235959' : '') : '') : '', skip: e.skip || [], alarms: e.type === 'estudio' ? (e.time ? ['-PT15M'] : []) : ['-P1D'], desc: e.note || (e.subj ? sname(e.subj) : '') }));
+    { rrule: e.repeat === 'weekly' ? 'FREQ=WEEKLY' + (e.until ? ';UNTIL=' + dd(e.until) + (e.time ? 'T235959' : '') : '') : '', skip: e.skip || [], alarms: e.type === 'estudio' ? (e.time ? ['-PT15M'] : []) : ['-P1D'], desc: [e.note || (e.subj ? sname(e.subj) : ''), ...(e.repeat ? [] : goalsEv(e.id, e.date).map(g => (g.done ? '✓ ' : '□ ') + g.text))].filter(Boolean).join('\n') }));
   list('task').filter(x => !x.done && x.due && x.due >= t).forEach(x => ev(x.id, 'Tarea: ' + x.text, x.due, '', 0, { alarms: ['-PT15H'] }));
   list('block').forEach(b => { const first = addD(t, (+b.day - dow(t) + 7) % 7); ev(b.id, 'Estudio: ' + sname(b.subj), first, b.start, b.min, { rrule: 'FREQ=WEEKLY', alarms: ['-PT10M'], desc: b.note || 'Horario semanal' }); });
   L.push('END:VCALENDAR');
@@ -827,9 +933,58 @@ function importDocs(text) {
   toast(good.length + ' elementos restaurados' + (bad > 0 ? ` (${bad} no válidos se han descartado)` : ''));
 }
 
+/* ---------- dictar el plan ---------- */
+let REC = null;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function micStart() {
+  const ta = $('#f_txt'), b = $('#micb'), st = $('#micst'); if (!ta || !b) return;
+  if (REC) { REC.stop(); return; }
+  // En Android, el modo continuo repite frases: allí se dicta frase a frase
+  const r = new SR(), cont = !/Android/i.test(navigator.userAgent);
+  r.lang = 'es-ES'; r.continuous = cont; r.interimResults = true;
+  let base = ta.value.trim(), err = false; base = base ? base + (/[.!?]$/.test(base) ? ' ' : '. ') : '';
+  r.onresult = e => {
+    let tmp = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) { const x = e.results[i], tx = x[0].transcript.trim(); if (!tx) continue; if (x.isFinal) base += tx.charAt(0).toUpperCase() + tx.slice(1) + '. '; else tmp += tx + ' '; }
+    ta.value = base + tmp;
+  };
+  r.onerror = e => { err = true; st.textContent = { 'not-allowed': 'El navegador no deja usar el micrófono. Dale permiso en los ajustes del sitio o escribe el plan.', 'service-not-allowed': 'Este navegador no deja dictar aquí. Usa el micrófono del teclado del móvil.', 'no-speech': 'No te he oído. Toca el micrófono y habla cerca.', network: 'Para dictar hace falta conexión. Puedes escribirlo.', 'audio-capture': 'No se encuentra ningún micrófono.' }[e.error] || 'El dictado se ha cortado. Prueba otra vez.'; };
+  r.onend = () => { REC = null; b.classList.remove('on'); b.lastChild.textContent = ' Hablar'; ta.value = ta.value.trim(); if (!err) st.textContent = cont ? '' : 'Toca otra vez para seguir dictando.'; };
+  try { r.start(); } catch { st.textContent = 'No se ha podido empezar a dictar.'; return; }
+  REC = r; b.classList.add('on'); b.lastChild.textContent = ' Parar'; st.textContent = 'Te escucho… di tu plan con calma. Toca «Parar» al terminar.';
+}
+const DIAC = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+function dictLabel(x) {
+  const d = DIAC[dow(x.date)] + ' ' + fdate(x.date), sj = x.subj ? sname(x.subj) : '', rep = x.repeat ? ' · cada semana' : '';
+  if (x.k === 'estudio') return `<b>${d} · ${x.time}–${hm((toM(x.time) + x.min) % 1440)}</b> ${esc([sj, x.title].filter(Boolean).join(': ') || 'Estudio')}${rep}${x.goals.length ? `<br><span class="sm mut">Objetivos: ${esc(x.goals.join(' · '))}</span>` : ''}`;
+  if (x.k === 'goal') return x.scope === 'week' ? `<b>Objetivo de la semana</b> del ${fdate(x.date)}: ${esc(x.title)}` : `<b>Objetivo · ${d}</b>: ${esc(x.title)}`;
+  if (x.k === 'exam') return `<b>Examen · ${d}${x.time ? ' ' + x.time : ''}</b>: ${esc(x.title)}${sj && !norm(x.title).includes(norm(sj).slice(0, 5)) ? ' (' + esc(sj) + ')' : ''}`;
+  if (x.k === 'task') return `<b>Tarea para el ${d}</b>: ${esc(x.title)}`;
+  return `<b>${d}${x.time ? ' · ' + x.time : ''}</b> ${esc(x.title)}${rep}`;
+}
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function saveParsed(items) {
+  const now = Date.now(), n = { s: 0, g: 0, o: 0 };
+  const add = o => { S.docs[o.id] = o; persist(o.id, o); };
+  items.forEach((x, i) => {
+    if (x.k === 'estudio') {
+      const id = rid(); add({ id, kind: 'event', type: 'estudio', title: x.title, date: x.date, time: x.time, min: x.min, subj: x.subj, topics: x.topics || [], repeat: x.repeat ? 'weekly' : '', until: '', plan: '', note: '', skip: [] }); n.s++;
+      x.goals.forEach((g, j) => { add({ id: rid(), kind: 'goal', text: g, date: x.date, scope: 'day', done: false, ev: id, subj: x.subj, ts: now + i * 50 + j }); n.g++; });
+    } else if (x.k === 'goal') { add({ id: rid(), kind: 'goal', text: x.title, date: x.date, scope: x.scope, done: false, ev: '', subj: x.subj || '', ts: now + i * 50 }); n.g++; }
+    else if (x.k === 'exam') { add({ id: rid(), kind: 'exam', name: x.title, date: x.date, time: x.time || '', subj: x.subj || '' }); n.o++; }
+    else if (x.k === 'task') { add({ id: rid(), kind: 'task', text: x.title, due: x.date, subj: x.subj || '', done: false }); n.o++; }
+    else { add({ id: rid(), kind: 'event', type: 'fecha', title: x.title, date: x.date, time: x.time || '', min: x.min || 60, subj: '', repeat: x.repeat ? 'weekly' : '', until: '', plan: '', note: '', topics: [], skip: [] }); n.o++; }
+  });
+  // Se abre en lo primero con hora que se ha planificado (al dictar «el lunes…» un viernes, es la semana que viene)
+  const ds = [...new Set(items.map(x => x.date))].sort(), dt = [...new Set(items.filter(x => x.k !== 'goal' && x.k !== 'task').map(x => x.date))].sort();
+  S.sel = dt.find(d => d >= today()) || ds.find(d => d >= today()) || ds[0]; S.calM = S.sel.slice(0, 7); S.calV = ds.length > 1 && S.calV === 'dia' ? 'semana' : S.calV === 'mes' ? 'semana' : S.calV; S.tgTop = null;
+  if (location.hash !== '#calendario') location.hash = 'calendario'; else render(true);
+  toast('Guardado: ' + [n.s && n.s + (n.s === 1 ? ' sesión' : ' sesiones'), n.g && n.g + (n.g === 1 ? ' objetivo' : ' objetivos'), n.o && n.o + (n.o === 1 ? ' fecha' : ' fechas')].filter(Boolean).join(', '));
+}
+
 /* ---------- acciones ---------- */
 const findP = id => P.list.find(p => p.id === id);
-const related = id => Object.values(S.docs).filter(o => o.subj === id && ['sess', 'exam', 'task', 'block', 'event', 'test'].includes(o.kind));
+const related = id => Object.values(S.docs).filter(o => o.subj === id && ['sess', 'exam', 'task', 'block', 'event', 'test', 'goal'].includes(o.kind));
 const A = {
   pick: id => { LK.pick = findP(id); LK.mode = 'pin'; renderLock(); },
   unpick: () => { LK.pick = null; LK.mode = 'list'; renderLock(); },
@@ -858,10 +1013,10 @@ const A = {
   tstop: tFinish,
   startb(id) {
     const b = S.docs[id]; if (!b) return; if (T.run) { toast('Ya tienes una sesión en marcha'); return; }
-    T.subj = b.subj || ''; T.topic = b.topics?.length === 1 ? b.topics[0] : ''; T.phase = 'focus'; T.left = null; T.acc = 0; saveT();
+    T.subj = b.subj || ''; T.topic = b.topics?.length === 1 ? b.topics[0] : ''; T.ev = id; T.evDay = today(); T.phase = 'focus'; T.left = null; T.acc = 0; saveT();
     location.hash = 'hoy'; render(true); tStart(); scrollTo({ top: 0, behavior: 'smooth' });
   },
-  startt(id) { const x = S.docs[id]; if (!x) return; if (T.run) { toast('Ya tienes una sesión en marcha'); return; } T.subj = x.subj; T.topic = x.id; T.phase = 'focus'; T.left = null; T.acc = 0; saveT(); location.hash = 'hoy'; render(true); tStart(); scrollTo({ top: 0 }); },
+  startt(id) { const x = S.docs[id]; if (!x) return; if (T.run) { toast('Ya tienes una sesión en marcha'); return; } T.subj = x.subj; T.topic = x.id; T.ev = ''; T.phase = 'focus'; T.left = null; T.acc = 0; saveT(); location.hash = 'hoy'; render(true); tStart(); scrollTo({ top: 0 }); },
   async sessnote(id) { const s = S.docs[id]; if (!s) return; const r = await ask({ title: '¿Qué has hecho?', fields: [{ k: 'note', label: 'Nota de la sesión', value: s.note || '', ph: 'Ejercicios 3 a 7, esquema del tema…' }] }); if (r && r !== 'del') put({ ...s, note: r.note }); },
   rev(id) {
     const x = S.docs[id]; if (!x) return; const t = today();
@@ -875,6 +1030,18 @@ const A = {
   },
   task(id) { const x = S.docs[id]; if (x) put({ ...x, done: !x.done }); },
   sel(d) { S.sel = d; if (d.slice(0, 7) !== S.calM) S.calM = d.slice(0, 7); render(true); },
+  calv(v) { if (!CALV.includes(v)) return; S.calV = v; lsSet('pde-calv', v); S.tgTop = null; if (v === 'mes') S.calM = S.sel.slice(0, 7); render(true); },
+  calnav(n) {
+    if (S.calV === 'mes') return A.mon(n);
+    S.sel = +n === 0 ? today() : addD(S.sel, (+n) * (S.calV === 'semana' ? 7 : 1)); S.calM = S.sel.slice(0, 7); render(true);
+  },
+  seld(d) { S.sel = d; S.calM = d.slice(0, 7); if (S.calV === 'semana') { S.calV = 'dia'; lsSet('pde-calv', 'dia'); } render(true); },
+  // Un hueco vacío de la rejilla: sesión de estudio a esa media hora
+  slot(d, el, ev) {
+    const h0 = +el.dataset.h0, h1 = +el.dataset.h1, r = el.getBoundingClientRect(), y = (ev?.clientY ?? r.top) - r.top;
+    const m = Math.max(h0 * 60, Math.min(h1 * 60 - 30, h0 * 60 + Math.floor(y / r.height * (h1 - h0) * 2) * 30));
+    S.sel = d; A.editev(null, 'estudio', { date: d, time: hm(m) });
+  },
   mon(n) { if (+n === 0) { S.calM = today().slice(0, 7); S.sel = today(); } else { const [y, m] = S.calM.split('-').map(Number); S.calM = ymd(new Date(y, m - 1 + (+n), 1)).slice(0, 7); S.sel = S.calM === today().slice(0, 7) ? today() : S.calM + '-01'; } render(true); },
   blocks() { S.showBlocks = !S.showBlocks; lsSet('pde-bloques', S.showBlocks ? '1' : '0'); render(true); },
   mode: m => putSet({ mode: m }),
@@ -888,7 +1055,7 @@ const A = {
     const r = await ask({ title: 'Editar ' + L.s, fields: [{ k: 'name', label: 'Nombre', req: 1, value: s.name }, { k: 'color', label: 'Color', type: 'select', options: COLS, value: s.color }], danger: 'Borrar' });
     if (r === 'del') {
       const tp = topics(id), rel = related(id), others = subjs().filter(x => x.id !== id);
-      const c = await ask({ title: '¿Borrar «' + s.name + '»?', text: `Se borran sus ${tp.length} temas y sus tarjetas.`, ok: 'Borrar', fields: rel.length ? [{ k: 'rest', label: `Qué hacer con sus ${rel.length} sesiones, exámenes, tareas, tests y bloques`, type: 'select', options: [['none', 'Dejarlos sin ' + L.s], ...others.map(o => ['mv:' + o.id, 'Pasarlos a ' + o.name]), ['del', 'Borrarlos también']], value: 'none' }] : [] });
+      const c = await ask({ title: '¿Borrar «' + s.name + '»?', text: `Se borran sus ${tp.length} temas y sus tarjetas.`, ok: 'Borrar', fields: rel.length ? [{ k: 'rest', label: `Qué hacer con sus ${rel.length} sesiones, exámenes, tareas, tests, bloques y objetivos`, type: 'select', options: [['none', 'Dejarlos sin ' + L.s], ...others.map(o => ['mv:' + o.id, 'Pasarlos a ' + o.name]), ['del', 'Borrarlos también']], value: 'none' }] : [] });
       if (!c || c === 'del') return;
       const mode = c.rest || 'none';
       rel.forEach(o => { if (mode === 'del') { delete S.docs[o.id]; persist(o.id, null); } else { const n = { ...o, subj: mode.startsWith('mv:') ? mode.slice(3) : '' }; S.docs[o.id] = n; persist(o.id, n); } });
@@ -929,7 +1096,8 @@ const A = {
     if (r === 'del') { del(id); return; } if (r && r.text) put({ ...(x || { id: rid(), kind: 'task', done: false }), ...r });
   },
   addev(type) { A.editev(null, type); },
-  async editev(id, arg) {
+  async editev(id, arg, pre) {
+    pre = pre && !pre.target ? pre : null;
     const e0 = id ? S.docs[id] : null, type = e0?.type || (typeof arg === 'string' ? arg : 'fecha'), est = type === 'estudio', day = arg?.dataset?.d;
     // Si se repite y se abre desde un día concreto, se puede cambiar solo ese día
     let one = false;
@@ -939,17 +1107,71 @@ const A = {
     }
     const e = one ? { ...e0, date: day, repeat: '', until: '', skip: [] } : e0;
     const rep = one ? [] : [{ k: 'repeat', label: 'Repetir', type: 'select', options: [['', 'Solo ese día'], ['weekly', 'Cada semana, el mismo día']], value: e?.repeat || '' }, { k: 'until', label: 'Hasta (si se repite)', type: 'date', value: e?.until || '' }];
-    const fl = est ? [{ k: 'subj', label: Lb().S, type: 'select', options: sOpts('Sin ' + Lb().s), value: e?.subj || '' }, { k: 'title', label: 'Qué vas a hacer', value: e?.title || '', ph: 'Repasar temas 3 y 4' }, { k: 'date', label: 'Día', type: 'date', req: 1, value: e?.date || (S.view === 'calendario' ? S.sel : today()) }, { k: 'time', label: 'Hora', type: 'time', value: e?.time || '17:00' }, { k: 'min', label: 'Duración (minutos)', type: 'number', value: e?.min || 60, min: 5 }, ...rep]
+    const fl = est ? [{ k: 'subj', label: Lb().S, type: 'select', options: sOpts('Sin ' + Lb().s), value: e?.subj || '' }, { k: 'title', label: 'Qué vas a hacer', value: e?.title || '', ph: 'Repasar temas 3 y 4' }, { k: 'date', label: 'Día', type: 'date', req: 1, value: e?.date || pre?.date || (S.view === 'calendario' ? S.sel : today()) }, { k: 'time', label: 'Hora', type: 'time', value: e?.time || pre?.time || '17:00' }, { k: 'min', label: 'Duración (minutos)', type: 'number', value: e?.min || 60, min: 5 }, ...rep]
       : [{ k: 'title', label: 'Qué pasa ese día', req: 1, value: e?.title || '', ph: 'Entrega del TFG, clase, publicación de notas…' }, { k: 'date', label: 'Día', type: 'date', req: 1, value: e?.date || (S.view === 'calendario' ? S.sel : today()) }, { k: 'time', label: 'Hora (opcional)', type: 'time', value: e?.time || '' }, ...rep, { k: 'note', label: 'Notas', type: 'textarea', value: e?.note || '' }];
     const r = await ask({ title: one ? 'Cambiar solo el ' + fdate(day) : (e ? 'Editar ' : '') + (est ? 'Sesión de estudio planificada' : 'Fecha importante'), text: e?.repeat ? 'Los cambios se aplican a todas las semanas.' : '', fields: fl, danger: e ? (one ? 'Borrar solo este día' : 'Borrar') : null });
     const skipDay = () => put({ ...e0, skip: [...new Set([...(e0.skip || []), day])] });
     if (r === 'del') { if (one) skipDay(); else del(id); return; }
     if (!r || !r.date) return;
-    if (one) { skipDay(); put({ ...e, ...r, id: rid(), repeat: '', until: '', skip: [] }); }
+    if (one) { skipDay(); const nid = rid(); goalsEv(e0.id, day).forEach(g => { S.docs[g.id] = { ...g, ev: nid, date: r.date }; persist(g.id, S.docs[g.id]); }); put({ ...e, ...r, id: nid, repeat: '', until: '', skip: [] }); }
     else { if (r.repeat && r.until && r.until < r.date) r.until = ''; put({ ...(e || { id: rid(), kind: 'event', type }), ...r }); }
     S.sel = r.date; S.calM = r.date.slice(0, 7); render(true);
   },
   addblock(day) { A.editblock(null, day); },
+  async dictar() {
+    const t = today(), ref = S.view === 'calendario' ? (S.calV === 'semana' ? monday(S.sel) : S.calV === 'mes' && S.sel < t ? t : S.sel) : t;
+    const ctx = { today: t, ref, subjects: subjs().map(x => ({ id: x.id, name: x.name })), topics: topics().map(x => ({ id: x.id, subj: x.subj, num: x.num, name: x.name })) };
+    let txt = '';
+    for (;;) {
+      const r = await ask({ title: 'Dicta tu plan', ok: 'Ver cómo queda', fields: [{ k: 'txt', label: 'Tu plan, como se lo contarías a alguien', type: 'textarea', value: txt, ph: 'El lunes de 9 a 11 Estadística, objetivo: ejercicios del tema 3. Por la tarde Micro una hora. El viernes 18 examen de Contabilidad a las 9.' }],
+        html: `<p class="mut sm">Di qué vas a estudiar, qué días y a qué hora, y tus objetivos. Sirve para un día o para toda la semana. Antes de guardar verás lo que ha entendido la app.</p>
+          ${SR ? `<div class="microw"><button type="button" class="btn mic big" id="micb" data-a="mic">${MIC}<span> Hablar</span></button><span class="sm mut" id="micst" role="status"></span></div><p class="sm mut">El audio lo pasa a texto el servicio de voz de tu navegador (en Chrome, de Google). El plan se interpreta aquí, en tu dispositivo.</p>`
+            : '<p class="sm mut">Este navegador no puede dictar dentro de la app: toca el cuadro de texto y usa el micrófono del teclado del móvil.</p>'}` });
+      REC?.stop();
+      if (!r || r === 'del' || !r.txt) return;
+      txt = r.txt;
+      const { items, unknown } = parsePlan(txt, ctx);
+      if (!items.length) { toast('No he encontrado ningún día, hora ni objetivo. Prueba con algo como «mañana de 5 a 7 Estadística».'); continue; }
+      const p = await ask({ title: 'Esto es lo que he entendido', text: 'Desmarca lo que no quieras guardar. Después puedes cambiar cualquier cosa en el calendario.', ok: 'Guardar en el calendario', alt: 'Corregir el texto',
+        html: unknown.length ? `<p class="sm mut">No he sabido qué hacer con: ${unknown.map(u => '«' + esc(u) + '»').join(', ')}.</p>` : '',
+        fields: items.map((x, i) => ({ k: 'i' + i, type: 'check', value: true, html: dictLabel(x) })) });
+      if (p === 'alt') continue;
+      if (!p || p === 'del') return;
+      const keep = items.filter((x, i) => p['i' + i]);
+      if (keep.length) saveParsed(keep);
+      return;
+    }
+  },
+  mic: () => micStart(),
+  goaldel(id) { if (S.docs[id]?.kind === 'goal') del(id); },
+  async goalfor(id) {
+    const b = S.docs[id]; if (!b) return; const t = today();
+    const r = await ask({ title: 'Objetivo para ' + evLab(id), fields: [{ k: 'text', label: 'Qué quieres conseguir en esta sesión', req: 1, ph: 'Terminar los ejercicios 1 a 5' }], ok: 'Añadir' });
+    if (r && r !== 'del' && r.text) put({ id: rid(), kind: 'goal', text: r.text.slice(0, 300), date: t, scope: 'day', done: false, ev: id, subj: b.subj || '', ts: Date.now() });
+  },
+  gcarry() {
+    const t = today(), old = stale(); if (!old.length) return;
+    old.forEach(g => { S.docs[g.id] = { ...g, date: t, ev: '' }; persist(g.id, S.docs[g.id]); });
+    render(true); toast(old.length === 1 ? 'Objetivo pasado a hoy' : old.length + ' objetivos pasados a hoy');
+  },
+  // Ideas de objetivos para un día, sacadas de lo que ya sabe la app
+  async gsuggest(d) {
+    d = d || today(); const t = today(), have = new Set(goalsOn(d).map(g => norm(g.text))), out = [];
+    const sug = (text, subj = '', ev = '') => { if (!have.has(norm(text)) && !out.some(x => x.text === text)) out.push({ text, subj, ev }); };
+    dayItems(d).filter(x => x.k === 'estudio').forEach(x => { const e = S.docs[x.id]; (e?.topics || []).slice(0, 3).map(i => S.docs[i]).filter(Boolean).forEach(tp => sug((tp.status >= 2 ? 'Repasar el tema ' : 'Estudiar el tema ') + tname(tp), tp.subj, x.id)); });
+    if (d === t) { due().slice(0, 3).forEach(tp => sug('Repasar el tema ' + tname(tp), tp.subj)); const c = dueCards().length; if (c) sug(`Repasar las ${c} tarjetas pendientes`); }
+    list('task').filter(x => !x.done && x.due && x.due >= d && diffD(d, x.due) <= 2).forEach(x => sug('Terminar: ' + x.text, x.subj));
+    list('exam').filter(x => x.date > d && diffD(d, x.date) <= 10).forEach(x => sug(`Hacer un test o simulacro para «${x.name}»`, x.subj));
+    weakTopics().slice(0, 1).forEach(tp => sug('Reforzar el tema ' + tname(tp) + ' (te está costando)', tp.subj));
+    if (!out.length) { const tp = topics().find(x => (x.status || 0) < 2); if (tp) sug('Avanzar con el tema ' + tname(tp), tp.subj); }
+    if (!out.length) { toast('No se me ocurre nada: añade temas, exámenes o sesiones y te propondré objetivos.'); return; }
+    const r = await ask({ title: 'Objetivos para el ' + DIAC[dow(d)] + ' ' + fdate(d), text: 'Salen de tus repasos, tareas, exámenes y del plan. Marca los que quieras.', ok: 'Añadir',
+      fields: out.slice(0, 8).map((x, i) => ({ k: 's' + i, type: 'check', value: i < 3, label: x.text })) });
+    if (!r || r === 'del') return;
+    const now = Date.now(); let n = 0;
+    out.slice(0, 8).forEach((x, i) => { if (r['s' + i]) { const o = { id: rid(), kind: 'goal', text: x.text, date: d, scope: 'day', done: false, ev: x.ev, subj: x.subj, ts: now + i }; S.docs[o.id] = o; persist(o.id, o); n++; } });
+    if (n) { render(true); toast(n === 1 ? 'Objetivo añadido' : n + ' objetivos añadidos'); }
+  },
   async editblock(id, day) {
     const b = id ? S.docs[id] : null;
     const r = await ask({ title: b ? 'Editar bloque' : 'Nuevo bloque de estudio', text: 'Se repite cada semana.', fields: [{ k: 'day', label: 'Día', type: 'select', options: DIASL.map((d, i) => [i, d]), value: b?.day ?? (typeof day === 'string' ? day : 0) }, { k: 'start', label: 'Hora de inicio', type: 'time', req: 1, value: b?.start || '17:00' }, { k: 'min', label: 'Duración (minutos)', type: 'number', value: b?.min || 90, req: 1, min: 5 }, { k: 'subj', label: Lb().S, type: 'select', options: sOpts('Sin ' + Lb().s), value: b?.subj || '' }, { k: 'note', label: 'Nota (opcional)', value: b?.note || '', ph: 'Ejercicios, test, esquemas…' }], danger: b ? 'Borrar' : null });
@@ -1045,13 +1267,20 @@ function addTopicLines(sid, txt) {
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
-  const f = A[b.dataset.a]; if (f) { e.preventDefault(); f(b.dataset.id, b); }
+  const f = A[b.dataset.a]; if (f) { e.preventDefault(); f(b.dataset.id, b, e); }
 });
 document.addEventListener('submit', e => {
   const id = e.target.id;
   if (id === 'fpin') { e.preventDefault(); doUnlock($('#pin').value); }
   else if (id === 'fgrp') { e.preventDefault(); joinGroup($('#gcode').value).then(ok => { if (ok) LK.prevG = null; }); }
   else if (id === 'fnew') { e.preventDefault(); doCreate(); }
+  else if (e.target.classList.contains('gadd')) {
+    e.preventDefault(); const f = e.target, txt = f.elements.g.value.trim(); if (!txt) return;
+    const ev = f.dataset.ev, k = f.dataset.k;
+    put({ id: rid(), kind: 'goal', text: txt.slice(0, 300), date: f.dataset.date, scope: f.dataset.scope === 'week' ? 'week' : 'day', done: false, ev, subj: S.docs[ev]?.subj || '', ts: Date.now() });
+    // Se queda en el cuadro para escribir otro
+    document.querySelector(`.gadd[data-k="${CSS.escape(k)}"] input`)?.focus();
+  }
   else if (id === 'fcards') {
     e.preventDefault(); const tid = e.target.dataset.tid, t = S.docs[tid]; if (!t) return;
     const add = (qq, a) => { const o = { id: rid(), kind: 'card', topic: tid, subj: t.subj, q: qq, a, step: 0, reviews: 0, next: today() }; S.docs[o.id] = o; persist(o.id, o); };
@@ -1064,7 +1293,8 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.id === 'tsubj') { T.subj = el.value; T.topic = ''; saveT(); render(true); }
+  if (el.id === 'tsubj') { T.subj = el.value; T.topic = ''; T.ev = ''; saveT(); render(true); }
+  else if (el.dataset.goal) { const g = S.docs[el.dataset.goal]; if (g) { put({ ...g, done: el.checked }); $(`[data-goal="${g.id}"]`)?.focus(); if (el.checked && goalsOn(g.date).every(x => x.done) && g.scope === 'day') toast('¡Objetivos del día cumplidos!'); } }
   else if (el.id === 'ttopic') { T.topic = el.value; saveT(); }
   else if (el.dataset.s) {
     const k = el.dataset.s, r = RANGE[k]; let v = Math.round(num(el.value) ?? NaN);

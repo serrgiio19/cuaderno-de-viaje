@@ -2,7 +2,7 @@
 // Sube SHELL (v1 → v2…) cada vez que publiques cambios, para que los móviles cojan la versión nueva.
 const SHELL = 'pde-shell-v1';
 // La página se guarda como './' (no 'index.html'): Vercel redirige /index.html a / y una respuesta redirigida no sirve para abrir la app.
-const FILES = ['./', 'app.js', 'store.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/favicon-48.png', 'icons/icon-192.png',
+const FILES = ['./', 'app.js', 'dictado.js', 'store.js', 'config.js', 'styles.css', 'manifest.webmanifest', 'icons/favicon-48.png', 'icons/icon-192.png',
   'lib/firebase-app.js', 'lib/firebase-firestore.js', 'lib/firebase-auth.js'];
 
 const clean = async res => res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res;

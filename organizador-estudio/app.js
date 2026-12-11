@@ -967,6 +967,7 @@ function saveParsed(items) {
   const now = Date.now(), n = { s: 0, g: 0, o: 0 };
   const add = o => { S.docs[o.id] = o; persist(o.id, o); };
   items.forEach((x, i) => {
+    x = { ...x, title: String(x.title || '').slice(0, 200), goals: (x.goals || []).map(g => String(g).slice(0, 300)) };
     if (x.k === 'estudio') {
       const id = rid(); add({ id, kind: 'event', type: 'estudio', title: x.title, date: x.date, time: x.time, min: x.min, subj: x.subj, topics: x.topics || [], repeat: x.repeat ? 'weekly' : '', until: '', plan: '', note: '', skip: [] }); n.s++;
       x.goals.forEach((g, j) => { add({ id: rid(), kind: 'goal', text: g, date: x.date, scope: 'day', done: false, ev: id, subj: x.subj, ts: now + i * 50 + j }); n.g++; });
@@ -1035,7 +1036,7 @@ const A = {
     if (S.calV === 'mes') return A.mon(n);
     S.sel = +n === 0 ? today() : addD(S.sel, (+n) * (S.calV === 'semana' ? 7 : 1)); S.calM = S.sel.slice(0, 7); render(true);
   },
-  seld(d) { S.sel = d; S.calM = d.slice(0, 7); if (S.calV === 'semana') { S.calV = 'dia'; lsSet('pde-calv', 'dia'); } render(true); },
+  seld(d) { S.sel = d; S.calM = d.slice(0, 7); if (S.calV === 'semana') S.calV = 'dia'; render(true); },
   // Un hueco vacío de la rejilla: sesión de estudio a esa media hora
   slot(d, el, ev) {
     const h0 = +el.dataset.h0, h1 = +el.dataset.h1, r = el.getBoundingClientRect(), y = (ev?.clientY ?? r.top) - r.top;
@@ -1133,7 +1134,7 @@ const A = {
       const { items, unknown } = parsePlan(txt, ctx);
       if (!items.length) { toast('No he encontrado ningún día, hora ni objetivo. Prueba con algo como «mañana de 5 a 7 Estadística».'); continue; }
       const p = await ask({ title: 'Esto es lo que he entendido', text: 'Desmarca lo que no quieras guardar. Después puedes cambiar cualquier cosa en el calendario.', ok: 'Guardar en el calendario', alt: 'Corregir el texto',
-        html: unknown.length ? `<p class="sm mut">No he sabido qué hacer con: ${unknown.map(u => '«' + esc(u) + '»').join(', ')}.</p>` : '',
+        html: unknown.length ? `<p class="sm mut">No he sabido qué hacer con: ${unknown.slice(0, 5).map(u => '«' + esc(u.length > 90 ? u.slice(0, 90) + '…' : u) + '»').join(', ')}${unknown.length > 5 ? ' y ' + (unknown.length - 5) + ' trozos más' : ''}.</p>` : '',
         fields: items.map((x, i) => ({ k: 'i' + i, type: 'check', value: true, html: dictLabel(x) })) });
       if (p === 'alt') continue;
       if (!p || p === 'del') return;

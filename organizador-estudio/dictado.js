@@ -39,6 +39,7 @@ const PERT = { manana: 600, tarde: 1020, noche: 1260, mediodia: 780, primera: 48
 function tconv(h, m, fr, per, ctxPer) {
   let H = n2(h), M = m ? +m : 0;
   if (H == null || H > 24 || M > 59) return null;
+  if (H === 24) H = 0;
   if (fr === ' y media') M = 30; else if (fr === ' y cuarto') M = 15; else if (fr === ' menos cuarto') { H = (H + 23) % 24; M = 45; }
   const own = (per || '').trim(), p = own || ctxPer || '';
   if (H < 12 && /tarde|noche/.test(p)) H += 12;
@@ -224,11 +225,16 @@ export function parsePlan(text, { today, ref, subjects = [], topics = [] }) {
     if (C.lastGoal && f.comma && !r.goals && !r.specs.length && !r.time && !r.per && !r.subj && !r.kind && r.title) { C.lastGoal(r.title); continue; }
     C.lastGoal = null;
     // Solo contexto («el lunes», «por la tarde», «de 9 a 11»): se aplica al trozo siguiente
-    if (!r.content && !r.goals && (r.specs.length || r.per || r.repeat || r.week || r.time)) { C.pend = merge(C.pend, r); continue; }
-    r = merge(C.pend, r); C.pend = null;
+    if (!r.content && !r.goals && (r.specs.length || r.per || r.repeat || r.week || r.time)) { C.pend = merge(C.pend, r); C.pendO = (C.pendO ? C.pendO + ' ' : '') + f.o.trim(); continue; }
+    r = merge(C.pend, r); C.pend = null; C.pendO = '';
     if (r.shift) C.shift = true;
     let days;
-    if (r.specs.length) { days = resolve(r.specs); C.days = days; C.repeat = r.repeat; C.per = r.per || ''; }
+    if (r.specs.length) {
+      days = resolve(r.specs);
+      // «el 31 de febrero»: un día que no existe no se lleva lo demás a otra fecha
+      if (!days.length) { unknown.push(f.o.trim()); continue; }
+      C.days = days; C.repeat = r.repeat; C.per = r.per || '';
+    }
     else if (r.week) { days = null; C.days = null; C.repeat = false; C.per = ''; }
     else { days = C.days; if (r.per) C.per = r.per; }
     const repeat = r.specs.length ? r.repeat : (r.repeat || C.repeat);
@@ -274,6 +280,8 @@ export function parsePlan(text, { today, ref, subjects = [], topics = [] }) {
     items.push(...out);
     if (items.length > 80) break;
   }
+  // Al final quedó solo un día suelto («… y el jueves»): no se sabe qué hacer con él
+  if (C.pend && !C.pend.time && C.pend.specs.length) unknown.push(C.pendO);
   // Lo último era solo una hora («… de 9 a 11»): una sesión sin asignatura
   if (C.pend?.time) {
     const r = C.pend, days = r.specs.length ? resolve(r.specs) : C.days || [base0];

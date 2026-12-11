@@ -1,0 +1,84 @@
+Licencias de terceros incluidas en Cuaderno de viaje
+=====================================================
+
+lib/country-coder.js — country-coder 6.0.0 (https://github.com/rapideditor/country-coder)
+Lleva dentro which-polygon (ISC, Mapbox), rbush (MIT), quickselect (ISC) y lineclip (ISC), de Vladimir Agafonkin.
+
+## ISC License
+
+Copyright (c) 2026, country-coder contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+paises.js — datos generados a partir de:
+
+* countries-list 3.4.1 (https://github.com/annexare/Countries): moneda, prefijo e idiomas.
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Annexare Studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+* emergency-and-helplines-api (https://github.com/fernando-195/emergency-and-helplines-api): números de emergencia.
+
+MIT License
+
+Copyright (c) 2026 Fernando
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+The dataset in data/ is derived from Wikipedia and is licensed CC BY-SA 4.0:
+https://creativecommons.org/licenses/by-sa/4.0/
+
+* World Plugs, Sockets & Voltage dataset: enchufes y voltaje.
+  Data provided and maintained by PlugWise (https://plugwise.co). Licencia CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Adaptado: solo tipos de enchufe y voltaje por país, con datos añadidos a mano para algunos territorios.
+
+* IANA Time Zone Database (zone.tab): zonas horarias y su ciudad de referencia. Dominio público.
+
+Leaflet, SheetJS, JSZip y Firebase llevan su licencia en la cabecera de su archivo de lib/.

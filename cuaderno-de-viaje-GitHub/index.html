@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cuaderno de viaje</title>
+<meta name="description" content="Organiza la logística de un viaje en grupo: itinerario por días con mapa, lista compartida y álbum de fotos.">
+<meta name="theme-color" content="#2340d8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Viaje">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-48.png" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="lib/leaflet.css">
+<style>
+/* VOICE everyday travel tool, calm and exact like airport signage
+   IDEA a boarding pass and route map: hanging times, numbered stops, one line per day
+   PICTURE the live route map, each day its own coloured line, today's stop in tomato
+   COLOUR ultramarine #2340d8 band, white ground, day colours on the map, tomato #ff5a36 for next/selected
+   TYPE Barlow Condensed for times, figures and titles + Barlow for text
+   LAYOUT phone: header, map band, scrolling list, bottom tabs; laptop: list left, map fills right */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a1029);--ink:light-dark(#0e1430,#eef1ff);--mut:light-dark(#596181,#a6aed3);--line:light-dark(#e2e6f1,#222d5c);--pan:light-dark(#f3f5fb,#111a3d);--blue:light-dark(#2340d8,#5b74ff);--band:light-dark(#2340d8,#16239a);--tom:light-dark(#e8441f,#ff6a48);--tomb:light-dark(#fff0eb,#3a1a17);--sea:light-dark(#d4e3f6,#0d1a44);--ok:light-dark(#1d7a4a,#5fd39a);--warn:light-dark(#9a5b00,#ffc163)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"h" "m" "n"}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--tom);outline-offset:2px}
+header{grid-area:h;background:var(--band);color:#fff;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left));display:flex;gap:12px;align-items:flex-end;justify-content:space-between}
+header>div:first-child{min-width:0;flex:1}
+header h1{margin:0;font:700 clamp(26px,6vw,36px)/1.1 "Barlow Condensed",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header p{margin:2px 0 0;font-size:15px;opacity:.9}
+.sync{font-size:13px;opacity:.9;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.sync i{width:8px;height:8px;border-radius:50%;background:#7ee2a8;display:inline-block}
+.sync.p i{background:#ffd34d}.sync.o i{background:#ff8a70}
+.prog{text-align:right;flex:none}
+.prog b{display:block;font:700 28px/1 "Barlow Condensed",sans-serif}
+.prog small{font-size:13px;opacity:.85;white-space:nowrap}
+nav{grid-area:n;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+nav button{border:0;background:none;padding:8px 4px 6px;display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:600;color:var(--mut);min-height:56px}
+nav button[aria-selected=true]{color:var(--blue)}
+nav svg{width:24px;height:24px}
+main{grid-area:m;overflow:hidden;position:relative}
+.view{height:100%;overflow:auto;display:none}
+.view.on{display:block}
+#v-iti.on{display:grid;grid-template-rows:var(--mh,34svh) minmax(0,1fr);overflow:hidden}
+.mapw{position:relative;background:var(--sea);border-bottom:1px solid var(--line)}
+#map{position:absolute;inset:0;background:var(--sea)}
+.leaflet-container{font:inherit;background:var(--sea)}
+.leaflet-control-attribution{font-size:11px}
+.dark-tiles .leaflet-tile-pane{filter:none}
+.leaflet-tile-pane.dk{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.7)}
+.mk{background:none;border:0}
+.mk b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--c,var(--blue));color:#fff;font:700 15px/1 "Barlow Condensed",sans-serif;border:2px solid #fff;box-shadow:0 1px 3px #0006}
+.mk.sm b{width:22px;height:22px;font-size:13px}
+.mk.xs b{width:20px;height:20px;font-size:12px;border-width:1.5px;box-shadow:0 1px 2px #0005}
+.mk.fd b{opacity:.4;filter:grayscale(.6)}
+.mk.up b{opacity:.8}
+.mk.fo b{box-shadow:0 0 0 3px #fff,0 2px 6px #0007}
+.mk.dn b{opacity:.55}
+.mk.nx b{outline:3px solid var(--tom);outline-offset:1px}
+.mk.lb b{position:relative;z-index:1}
+.mk i{position:absolute;top:50%;left:20px;transform:translateY(-50%);font:700 13px/1 "Barlow",sans-serif;font-style:normal;color:var(--ink);background:var(--bg);padding:4px 8px 4px 12px;border-radius:0 11px 11px 0;box-shadow:0 1px 3px #0005;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mk.lf i{left:auto;right:20px;padding:4px 12px 4px 8px;border-radius:11px 0 0 11px}
+.mk.nl i{display:none}
+.mk.dn i{opacity:.7}
+.mk.sel i{background:var(--tom);color:#fff}
+.arw{background:none;border:0;pointer-events:none}
+.arw svg{display:block;overflow:visible;filter:drop-shadow(0 1px 1px #0006)}
+.mk.sel b{background:var(--tom);transform:scale(1.25);box-shadow:0 0 0 6px color-mix(in srgb,var(--tom) 30%,transparent)}
+.mapbtns{position:absolute;right:10px;top:10px;z-index:500;display:flex;flex-direction:column;gap:8px}
+.mbtn{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;box-shadow:0 1px 3px #0002}
+.mbtn svg{width:20px;height:20px}
+.mapcard{position:absolute;left:10px;right:60px;bottom:22px;z-index:500;background:var(--bg);border-radius:12px;padding:8px 12px;box-shadow:0 2px 10px #0003;display:flex;gap:10px;align-items:center;font-size:14px}
+.mapcard b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mapcard a{flex:none}
+.mapcard>div:first-child{margin-right:auto}
+.pickbar{position:absolute;left:10px;right:10px;top:10px;z-index:600;background:var(--tom);color:#fff;border-radius:12px;padding:8px 12px;display:flex;gap:10px;align-items:center;font-weight:600}
+.pickbar button{margin-left:auto;background:#fff;color:#000;border:0;border-radius:8px;padding:6px 12px;min-height:36px}
+.listw{overflow:auto;overscroll-behavior:contain}
+.chips{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:8px;overflow-x:auto;padding:10px 16px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:6px 12px 8px;min-height:44px;font-size:14px;font-weight:600;line-height:1.15;text-align:center;position:relative}
+.chip small{display:block;font-weight:500;color:var(--mut);font-size:12px}
+.chip .sw{position:absolute;left:10px;right:10px;bottom:3px;height:3px;border-radius:2px;background:var(--c)}
+.chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.chip[aria-pressed=true] small{color:var(--bg);opacity:.8}
+.chip.today{border-color:var(--tom)}
+.wrap{padding:12px 16px 40px;max-width:1240px;margin:0 auto}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 14px;min-height:44px;font-weight:600;font-size:15px;text-decoration:none;color:var(--ink)}
+.btn svg{width:18px;height:18px;flex:none}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.tom{background:var(--tom);border-color:var(--tom);color:#fff}
+.btn.sm{min-height:36px;padding:4px 10px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:default}
+.note{background:var(--pan);border-radius:12px;padding:10px 14px;font-size:14px;color:var(--mut);display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.note b{color:var(--ink)}
+.dcard{display:grid;grid-template-columns:6px minmax(0,1fr);gap:0 12px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.dcard>i{border-radius:3px;background:var(--c)}
+.dcard h2{margin:0;font:700 22px/1.15 "Barlow Condensed",sans-serif;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.dcard h2 span{font:400 14px Barlow,sans-serif;color:var(--mut)}
+.dcard h2 em{margin-left:auto;font:600 17px "Barlow Condensed",sans-serif;font-style:normal;white-space:nowrap}
+.dcard .rt{font-weight:600;margin-top:2px}
+.dcard ul{list-style:none;margin:4px 0 0;padding:0;font-size:14px;color:var(--mut)}
+.dcard ul b{color:var(--ink);font:600 15px "Barlow Condensed",sans-serif;display:inline-block;min-width:2.8em}
+.thumbs{display:flex;gap:4px;margin-top:8px;align-items:center}
+.thumbs img{width:52px;height:52px;object-fit:cover;border-radius:6px;background:var(--pan)}
+.thumbs span{font-size:13px;color:var(--mut);margin-left:4px}
+.dhead{display:flex;align-items:center;gap:8px;margin:6px 0 2px}
+.dhead h2{margin:0;font:700 26px/1.1 "Barlow Condensed",sans-serif;flex:1;text-align:center}
+.dhead h2 small{display:block;font:400 14px Barlow,sans-serif;color:var(--mut)}
+.dsum{text-align:center;color:var(--mut);font-size:14px;margin:0 0 6px;border-bottom:3px solid var(--c);padding-bottom:8px}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px;background:var(--pan);color:var(--mut);white-space:nowrap}
+.tag.t{background:var(--tom);color:#fff}
+.stop{display:grid;grid-template-columns:3.6em 34px minmax(0,1fr) auto;gap:0 10px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer;position:relative}
+.stop .tm{font:600 22px/1.15 "Barlow Condensed",sans-serif;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stop .rail{position:relative;display:grid;justify-items:center;align-self:stretch}
+.stop .rail::before{content:"";position:absolute;top:-10px;bottom:-11px;width:2px;background:var(--line)}
+.stop .dot{position:relative;width:30px;height:30px;border-radius:50%;background:var(--c,var(--blue));color:#fff;display:grid;place-items:center;font:700 15px "Barlow Condensed",sans-serif}
+.stop .dot.na{background:var(--pan);color:var(--mut);border:1px dashed var(--mut)}
+.stop h3{margin:2px 0 0;font-size:17px;font-weight:600;line-height:1.25;display:flex;gap:6px;align-items:center}
+.stop h3 svg{width:16px;height:16px;flex:none;color:var(--mut)}
+.stop p{margin:2px 0 0;font-size:14px;color:var(--mut)}
+.stop .nt{color:var(--ink);opacity:.85}
+.stop .acts{display:flex;gap:4px}
+.ib{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;color:var(--mut)}
+.ib svg{width:20px;height:20px}
+.ib.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.stop.dn .tm,.stop.dn h3{opacity:.5}
+.stop.nx{background:var(--tomb);margin:0 -16px;padding-inline:16px}
+.stop.sel{box-shadow:inset 4px 0 0 var(--tom)}
+.leg{border-bottom:1px solid var(--line)}
+.lgb{display:grid;grid-template-columns:3.6em 34px minmax(0,1fr) auto;gap:0 10px;align-items:center;width:100%;border:0;background:none;padding:4px 0;text-align:left;font-size:14px;color:var(--mut);min-height:40px}
+.lgo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:2px 0 10px calc(3.6em + 44px)}
+.lgo button{display:grid;justify-items:center;gap:0;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:6px 4px;min-height:56px;color:var(--ink)}
+.lgo button svg{width:18px;height:18px;color:var(--mut)}
+.lgo button b{font:600 17px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.lgo button small{font-size:12px;color:var(--mut);white-space:nowrap}
+.lgo button[aria-pressed=true]{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,var(--bg));box-shadow:inset 0 0 0 1px var(--blue)}
+.lgo a{grid-column:1/-1;display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--blue);text-decoration:none;min-height:36px}
+.lgo a svg{width:16px;height:16px}
+@media(max-width:420px){.lgo{padding-left:0}}
+.tpx{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:var(--mut);line-height:1.35}
+.tpx .tps i{font-style:normal;font-weight:600;color:var(--ink);border-left:4px solid var(--lc,var(--blue));padding-left:5px}
+.tpx small{flex-basis:100%;font-size:12px}
+.tpx a{display:inline;min-height:0;font-size:12px;font-weight:600}
+.leg .li{position:relative;display:grid;place-items:center;align-self:stretch}
+.leg .li::before{content:"";position:absolute;top:-5px;bottom:-5px;width:2px;background:repeating-linear-gradient(var(--line) 0 4px,transparent 4px 8px)}
+.leg .li svg{position:relative;width:18px;height:18px;background:var(--bg);border-radius:50%;padding:1px;color:var(--mut)}
+.leg .lx b{color:var(--ink);font-weight:600}
+.leg em{font-style:normal;font-size:12px;border:1px solid var(--line);border-radius:5px;padding:0 4px}
+.leg .lw{display:block;font-weight:600;line-height:1.3;margin-top:1px}
+.leg .lsw{font-size:12px;font-weight:600;color:var(--blue);border:1px solid var(--line);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.leg.warn .lw,.leg.warn .li svg{color:var(--warn)}
+.leg.bad .lw,.leg.bad .li svg{color:var(--tom)}
+.leg.bad{background:var(--tomb);margin:0 -16px;padding-inline:16px}
+.nxl{font-size:12px;font-weight:700;color:var(--tom);display:block}
+.empty{text-align:center;padding:36px 16px;color:var(--mut)}
+.empty h2{color:var(--ink);font:700 28px/1.1 "Barlow Condensed",sans-serif;margin:0 0 8px}
+.sec{margin-top:28px}
+.sec>h2,.card h2{font:700 26px/1.1 "Barlow Condensed",sans-serif;margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sec>h2 .btn{margin-left:auto}
+.ib.sure{width:auto;padding:0 8px;font-size:13px;color:var(--tom);border-color:var(--tom)}
+span.f{display:block;font-size:14px;font-weight:600;margin:10px 0 0}
+fieldset.who{border:0;padding:0;margin:10px 0 0}
+fieldset.who legend{font-size:14px;font-weight:600;padding:0}
+.tog{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px 12px;min-height:40px;font-weight:600;cursor:pointer}
+.tog:has(input:checked){background:color-mix(in srgb,var(--blue) 14%,var(--bg));border-color:var(--blue)}
+.tog input{width:18px;height:18px;accent-color:var(--blue);margin:0}
+/* lista */
+.tdadd{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0;align-items:center}
+.tdadd .inp{margin:0;min-height:44px}
+.tdadd #tdI{flex:1 1 220px}
+.tds{border-top:1px solid var(--line)}
+.td{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.tdc{width:32px;height:32px;border-radius:9px;border:2px solid var(--mut);background:var(--bg);display:grid;place-items:center;color:transparent;padding:0}
+.tdc svg{width:20px;height:20px}
+.td.dn .tdc{background:var(--ok);border-color:var(--ok);color:#fff}
+.tdt span{display:block;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.tdt small{display:block;font-size:13px;color:var(--mut)}
+.td.dn .tdt span{text-decoration:line-through;color:var(--mut);font-weight:500}
+.tdc{transition:background .2s,border-color .2s,color .2s,transform .2s}
+.td.tick .tdc{background:var(--ok);border-color:var(--ok);color:#fff;transform:scale(1.15)}.td.tick .tdt span{color:var(--mut)}
+.td.untick .tdc{background:var(--bg);border-color:var(--mut);color:transparent}
+.td{transition:opacity .3s}.td.tick,.td.untick{opacity:.55}
+.tddone{border:1px solid var(--line);border-radius:14px;padding:0 14px;background:var(--pan)}
+.tddone summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;font-size:18px;list-style:none}
+.tddone summary::-webkit-details-marker{display:none}
+.tddone summary::after{content:'';margin-left:auto;width:9px;height:9px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.tddone[open] summary::after{transform:rotate(-135deg)}
+.tddone summary svg.ok{width:26px;height:26px;padding:4px;border-radius:8px;background:var(--ok);color:#fff}
+.tddone .tds{border-top:0;margin-bottom:12px}.tddone .td:last-child{border-bottom:0}
+.tdh{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;margin:10px 0 2px;padding-top:10px;border-top:1px solid var(--line);color:var(--mut)}
+@media (prefers-reduced-motion:reduce){.tdc,.td,.tddone summary::after{transition:none}}
+.sugs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.chip2{border:1px dashed color-mix(in srgb,var(--blue) 55%,var(--line));background:none;color:var(--blue);border-radius:999px;padding:5px 12px;font-size:14px;font-weight:600;min-height:36px}
+/* hora de salir */
+.lv{display:inline-flex;align-items:center;gap:6px;margin:4px 0 2px;padding:3px 10px 3px 8px;border-radius:999px;font-size:14px;font-weight:600;line-height:1.3;background:color-mix(in srgb,var(--blue) 12%,var(--bg));color:var(--blue)}
+.lv svg{width:16px;height:16px;flex:none}
+.lv.warn{background:color-mix(in srgb,var(--warn) 18%,var(--bg));color:var(--warn)}
+.lv.bad{background:var(--tomb);color:var(--tom)}
+.mapcard .lv{margin:4px 0 0;font-size:13px}
+/* espacio en la nube */
+.spbar{height:14px;border-radius:7px;background:var(--pan);overflow:hidden;margin:2px 0 8px}
+.spbar i{display:block;height:100%;background:var(--blue)}
+.spbar.warn i{background:var(--warn)}.spbar.bad i{background:var(--tom)}
+.card{border:1px solid var(--line);border-radius:16px;padding:18px;background:var(--bg)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin-top:16px}
+.drop{border:2px dashed var(--blue);border-radius:14px;padding:22px 16px;text-align:center;background:color-mix(in srgb,var(--blue) 6%,var(--bg));display:block;cursor:pointer;position:relative}
+.drop.ov{background:color-mix(in srgb,var(--blue) 16%,var(--bg))}
+.drop b{display:block;font:700 22px/1.2 "Barlow Condensed",sans-serif;color:var(--blue)}
+.drop svg{width:34px;height:34px;color:var(--blue)}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.prev{margin-top:12px;background:var(--pan);border-radius:12px;padding:12px 14px;font-size:15px}
+.prev ul{margin:6px 0;padding-left:20px;color:var(--mut);font-size:14px}
+.prev .pvst{margin:10px 0 4px;font-size:14px}.prev .pvst input{max-width:220px}
+.pvd{margin:6px 0 12px;font-size:14px}.pvd summary{cursor:pointer;color:var(--blue);font-weight:600;padding:6px 0}
+.pvd ul{list-style:none;padding:0;margin:4px 0 0;max-height:320px;overflow:auto}.pvd li{padding:6px 0;border-top:1px solid var(--line)}.pvd li b{color:var(--ink)}.pvd li span{font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+label.f{display:block;font-size:14px;font-weight:600;margin:10px 0 0}
+label.f input,label.f select,label.f textarea,.inp{display:block;width:100%;margin-top:4px;font-size:16px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--ink) 25%,transparent);border-radius:10px;background:var(--bg);min-height:44px;font-weight:400}
+select.inp{width:auto;display:inline-block;margin:0}
+.fr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9em),1fr));gap:0 12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:4px}
+.seg label{flex:1;text-align:center;padding:9px;font-weight:600;cursor:pointer;position:relative}
+.seg input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.seg label:has(input:checked){background:var(--blue);color:#fff}
+.res{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.res button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:var(--bg);padding:8px 12px;font-size:14px}
+dialog{border:0;padding:0;border-radius:18px;width:min(560px,100%);max-height:92svh;background:var(--bg);color:var(--ink);box-shadow:0 10px 40px #0005}
+dialog::backdrop{background:#0a102999}
+dialog form{padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+dialog h2{margin:0;font:700 26px/1.1 "Barlow Condensed",sans-serif}
+@media(max-width:600px){dialog:not(#lb){margin:auto 0 0;max-width:100%;border-radius:18px 18px 0 0}}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:2000;background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 14px;display:flex;gap:12px;align-items:center;font-size:15px;max-width:calc(100% - 32px);box-shadow:0 4px 16px #0004}
+.toast button{background:none;border:0;color:var(--tom);font-weight:700;min-height:36px}
+.tbl{overflow-x:auto}
+.tbl table{border-collapse:collapse;font-size:14px;width:100%}
+.tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.trips{display:grid;gap:8px}
+.trip{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;flex-wrap:wrap}
+.trip.cur{border-color:var(--blue);box-shadow:inset 4px 0 0 var(--blue)}
+.trip div{flex:1;min-width:12em}
+.trip p{margin:0;font-size:13px;color:var(--mut)}
+.small{font-size:13px;color:var(--mut)}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.albh{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 4px}
+.albh h2{margin:0 auto 0 0;font:700 30px/1.1 "Barlow Condensed",sans-serif}
+.albd h3{font:700 21px/1.1 "Barlow Condensed",sans-serif;margin:20px 0 8px;display:flex;gap:8px;align-items:baseline;border-left:5px solid var(--c,var(--mut));padding-left:8px}
+.albd h3 span{font:400 14px Barlow,sans-serif;color:var(--mut)}
+.alb{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:4px}
+.alb button{aspect-ratio:1;border:0;padding:0;border-radius:6px;overflow:hidden;background:var(--pan);cursor:zoom-in;display:block}
+.alb img{width:100%;height:100%;object-fit:cover;display:block}
+#lb{width:100vw;height:100%;max-width:100vw;max-height:100%;margin:0;border-radius:0;background:#05070f;color:#fff;padding:0}
+#lb[open],#docv[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#docv{width:100vw;height:100%;max-width:100vw;max-height:100%;margin:0;border-radius:0;background:#05070f;color:#fff;padding:0}
+#docv .lbtop span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dvb{min-height:0;display:grid}
+.dvb iframe{width:100%;height:100%;border:0;background:#fff}
+.dvi{overflow:auto;display:grid;place-items:center;cursor:zoom-in}
+.dvi img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.dvi.z{place-items:start;cursor:zoom-out}.dvi.z img{max-width:none;max-height:none;width:220%}
+.dvm{align-self:center;justify-self:center;text-align:center;padding:24px;max-width:28em;color:#dfe3f5}
+.dvic{width:56px;height:56px;color:#fff}
+#dvA a.btn{background:#ffffff1f;color:#fff;border-color:#ffffff33}
+.dchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.dchip{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid color-mix(in srgb,var(--blue) 40%,var(--line));background:color-mix(in srgb,var(--blue) 8%,var(--bg));color:var(--blue);border-radius:8px;padding:4px 10px;min-height:34px;font-size:14px;font-weight:600}
+.dchip svg{width:16px;height:16px;flex:none}
+.dchip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+span.dchip{padding:0;overflow:hidden}
+span.dchip button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:inherit;padding:4px 4px 4px 10px;min-height:34px;font-weight:600;min-width:0}
+span.dchip .x{padding:4px 10px;font-size:18px;border-left:1px solid color-mix(in srgb,var(--blue) 30%,var(--line))}
+.mapcard .btn{flex:none}
+.lbtop{display:flex;gap:8px;align-items:center;padding:max(8px,env(safe-area-inset-top)) 12px 8px}
+.lbtop span{margin-right:auto;font-size:15px}
+.lbtop button{background:#ffffff1f;border:0;color:#fff;width:44px;height:44px;border-radius:10px;font-size:24px;line-height:1}
+.lbs{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior:contain}
+.lbs figure{flex:0 0 100%;margin:0;scroll-snap-align:center;min-width:0;display:flex}
+.lbs img{width:100%;height:100%;object-fit:contain}
+.lbinfo{padding:10px 16px calc(12px + env(safe-area-inset-bottom));font-size:15px}
+.lbinfo p{margin:6px 0 0}
+.lbinfo input,.lbinfo select{font-size:16px;padding:8px 10px;border-radius:10px;border:1px solid #ffffff40;background:#ffffff12;color:#fff;min-height:40px}
+.lbinfo input{width:100%;margin-top:8px}
+.lbinfo select option{color:#000}
+.lbinfo .btn{background:#ffffff1f;color:#fff;border-color:#ffffff33}
+.dls{display:grid;gap:8px;margin-top:12px}
+.dlb{display:flex;gap:12px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 14px;min-height:56px;width:100%}
+.dlb svg{width:22px;height:22px;color:var(--blue);flex:none}
+.dlb b{display:block}
+.dlb small{display:block;color:var(--mut);font-size:13px}
+.link{display:flex;gap:8px;margin-top:10px}
+.link input{flex:1;font-size:14px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--pan);min-height:44px}
+.steps{padding-left:22px;margin:10px 0}.steps li{margin:6px 0}
+textarea{resize:vertical}
+/* info */
+.kv{margin:0}
+.kv>div{display:grid;grid-template-columns:7em minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.kv dt{font-weight:600;color:var(--mut);font-size:14px;padding-top:1px}
+.kv dd{margin:0;font-size:15px;overflow-wrap:anywhere}
+.kv a,.card p a{color:var(--blue)}
+.ctry h2 .flag{font-size:30px;line-height:1}
+.ctry h2 .small{font:400 14px Barlow,sans-serif;flex-basis:100%;margin-top:-6px}
+.fxc{display:grid;grid-template-columns:minmax(0,7em) auto;gap:6px 8px;align-items:center;margin:8px 0 4px}
+.fxc .inp{width:100%;margin:0;padding:8px 10px;min-height:42px}
+.card h2 .btn{margin-left:auto}
+.pre{white-space:pre-wrap}
+#v-info .grid2{align-items:start}
+/* recomendaciones y diario */
+.tda{display:flex;gap:6px}
+.ib.x{font-size:26px;line-height:1;font-weight:400}
+.rtag{font-style:normal;font-weight:600;font-size:12px;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,var(--bg));border-radius:6px;padding:0 6px}
+.dy{border-left:3px solid color-mix(in srgb,var(--blue) 45%,var(--line));padding:2px 0 2px 12px;margin:10px 0}
+.dy p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dy small{color:var(--mut);font-size:13px}
+/* libro del viaje */
+#book{position:fixed;inset:0;z-index:3000;overflow:auto;background:#d9dde8;overscroll-behavior:contain;color-scheme:light}
+.bkbar{position:sticky;top:0;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:max(8px,env(safe-area-inset-top)) 12px 8px;background:#2340d8;color:#fff}
+.bkbar b{margin-right:auto;font:700 24px/1 "Barlow Condensed",sans-serif}
+.bkr{display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-basis:100%}
+.bkbar label{display:flex;gap:6px;align-items:center;font-size:14px}
+.bkbar select{font-size:15px;padding:4px 2px;border-radius:8px;border:0;min-height:36px;background:#fff;color:#0e1430}
+.bkbar .btn{background:#ffffff26;color:#fff;border-color:#ffffff40}
+.bkbar .btn.pri{background:#fff;color:#2340d8;border-color:#fff}
+.bkbar .ib{background:#ffffff26;border-color:#ffffff40;color:#fff;font-size:26px;line-height:1}
+#bkS{display:block;text-align:center;padding:8px 12px 0;color:#3d4566;min-height:28px}
+#book .bk{margin:8px auto 40px;border-radius:6px;box-shadow:0 4px 30px #0002}
+@media print{
+  html:has(#book:not([hidden])),body:has(#book:not([hidden])){height:auto;overflow:visible;display:block;background:#fff}
+  body:has(#book:not([hidden]))>*:not(#book){display:none!important}
+  #book{position:static;overflow:visible;background:#fff}
+  #book .bkbar,#bkS{display:none!important}
+  #book .bk{margin:0;box-shadow:none;max-width:none;padding:0;border-radius:0}
+}
+@page{margin:14mm}
+@media(min-width:900px){
+body{grid-template-areas:"h" "n" "m";grid-template-rows:auto auto minmax(0,1fr)}
+nav{display:flex;gap:4px;padding:0 max(16px,4vw);border-top:0;border-bottom:1px solid var(--line)}
+nav button{display:flex;align-items:center;gap:8px;font-size:15px;padding:10px 16px;min-height:48px;border-bottom:3px solid transparent}
+nav button[aria-selected=true]{border-bottom-color:var(--blue)}
+nav svg{width:20px;height:20px}
+header{padding-inline:max(16px,4vw)}
+#v-iti.on{grid-template-rows:none;grid-template-columns:minmax(360px,480px) minmax(0,1fr)}
+#v-iti .mapw{order:2;border-bottom:0;border-left:1px solid var(--line)}
+.mbtn.exp{display:none}
+.toast{bottom:24px}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="i-vuelo" viewBox="0 0 24 24"><path fill="currentColor" d="M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V8.5l-8 5v2l8-2.5V18l-2 1.5V21l3.5-1 3.5 1v-1.5L13 18v-5z"/></symbol>
+<symbol id="i-tren" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c-4 0-7 .5-7 4v9.5A3.5 3.5 0 0 0 8.5 19L7 20.5v.5h2.2l2-2h1.6l2 2H17v-.5L15.5 19a3.5 3.5 0 0 0 3.5-3.5V6c0-3.5-3-4-7-4M8.5 17a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m2.5-7H7V6h4zm4.5 7a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3M17 10h-4V6h4z"/></symbol>
+<symbol id="i-bus" viewBox="0 0 24 24"><path fill="currentColor" d="M4 16c0 .9.4 1.7 1 2.2V20a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h8v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1.8c.6-.5 1-1.3 1-2.2V6c0-3.5-3.6-4-8-4S4 2.5 4 6zm3.5 1a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m9 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m1.5-6H6V6h12z"/></symbol>
+<symbol id="i-coche" viewBox="0 0 24 24"><path fill="currentColor" d="M18.9 6a1.5 1.5 0 0 0-1.4-1h-11c-.7 0-1.2.4-1.4 1L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8zM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3M5 11l1.5-4.5h11L19 11z"/></symbol>
+<symbol id="i-hotel" viewBox="0 0 24 24"><path fill="currentColor" d="M7 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6m12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9a4 4 0 0 0-4-4"/></symbol>
+<symbol id="i-comida" viewBox="0 0 24 24"><path fill="currentColor" d="M11 9H9V2H7v7H5V2H3v7c0 2.1 1.7 3.9 3.8 4V22h2.4v-9c2.1-.1 3.8-1.9 3.8-4V2h-2zm5-3v8h2.5v8H21V2c-2.8 0-5 2.2-5 4"/></symbol>
+<symbol id="i-visita" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 2 7v2h20V7zM4 11v6h3v-6zm6.5 0v6h3v-6zM17 11v6h3v-6zM2 19v3h20v-3z"/></symbol>
+<symbol id="i-otro" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7m0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.2V21h3.8l11-11-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4m12-10a2 2 0 1 0 0-4 2 2 0 0 0 0 4M6 15V9a3 3 0 0 1 3-3h1m8 9v-2m-8 6h5a3 3 0 0 0 3-3"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m3.5 6 1.5 1.5L8 4.5m-4.5 8L5 14l3-3m-4.5 8L5 20.5l3-3M11.5 6H21m-9.5 6.5H21M11.5 19H21"/></symbol>
+<symbol id="i-photo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 7.5h4l2-3h6l2 3h4V19H3z"/><circle cx="12" cy="12.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+<symbol id="i-cog" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 4h10l6 6v10H4zm10 0v6h6M8 14h8M8 17.5h5"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6m12 7a3 3 0 1 0 0-6 3 3 0 0 0 0 6M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5m11-5v5h-5"/></symbol>
+<symbol id="i-big" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m7 10 5-5 5 5M7 14l5 5 5-5"/></symbol>
+<symbol id="i-nav" viewBox="0 0 24 24"><path fill="currentColor" d="M21.7 11.3 12.7 2.3a1 1 0 0 0-1.4 0l-9 9a1 1 0 0 0 0 1.4l9 9a1 1 0 0 0 1.4 0l9-9a1 1 0 0 0 0-1.4M14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5z"/></symbol>
+<symbol id="i-doc" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 7.5V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.5a2.5 2.5 0 0 0 0 5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-6.5a2.5 2.5 0 0 0 0-5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1.5 2.5" d="M15 5v14"/></symbol>
+<symbol id="i-walk" viewBox="0 0 24 24"><path fill="currentColor" d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4M9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3"/></g></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zm0 0v13"/></symbol>
+<symbol id="i-l" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-r" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m9 5 7 7-7 7"/></symbol>
+</defs>
+</svg>
+
+<header>
+  <div><h1 id="tName">Cuaderno de viaje</h1><p><span id="tSub">Cargando…</span> <span class="sync" id="sync" hidden><i></i><span></span></span></p></div>
+  <div class="prog" id="tProg"></div>
+</header>
+
+<nav role="tablist" aria-label="Secciones">
+  <button role="tab" id="tab-itinerario" data-v="itinerario" aria-selected="true"><svg><use href="#i-route"/></svg>Itinerario</button>
+  <button role="tab" id="tab-lista" data-v="lista" aria-selected="false"><svg><use href="#i-list"/></svg>Lista</button>
+  <button role="tab" id="tab-info" data-v="info" aria-selected="false"><svg><use href="#i-info"/></svg>Info</button>
+  <button role="tab" id="tab-album" data-v="album" aria-selected="false"><svg><use href="#i-photo"/></svg>Álbum</button>
+  <button role="tab" id="tab-viaje" data-v="viaje" aria-selected="false"><svg><use href="#i-cog"/></svg>Viaje</button>
+</nav>
+
+<main>
+  <section class="view on" id="v-itinerario" aria-label="Itinerario">
+    <div id="v-iti" class="on" style="height:100%">
+      <div class="mapw">
+        <div id="map" aria-label="Mapa de la ruta"></div>
+        <div class="mapbtns">
+          <button class="mbtn" id="mFit" title="Ver toda la ruta" aria-label="Ver toda la ruta"><svg><use href="#i-fit"/></svg></button>
+          <button class="mbtn exp" id="mBig" title="Ampliar mapa" aria-label="Ampliar mapa"><svg><use href="#i-big"/></svg></button>
+        </div>
+        <div class="mapcard" id="mCard" hidden></div>
+        <div class="pickbar" id="pick" hidden><span id="pickT">Toca el mapa para situar la parada</span><button id="pickX">Cancelar</button></div>
+      </div>
+      <div class="listw" id="listw">
+        <div class="chips" id="chips" role="toolbar" aria-label="Días del viaje"></div>
+        <div class="wrap" id="iti"></div>
+      </div>
+    </div>
+  </section>
+  <section class="view" id="v-lista" aria-label="Lista"></section>
+  <section class="view" id="v-info" aria-label="Info"></section>
+  <section class="view" id="v-album" aria-label="Álbum"></section>
+  <section class="view" id="v-viaje" aria-label="Viaje">
+    <div class="wrap">
+      <div class="grid2" style="margin-top:4px">
+        <div class="card" id="shareCard"></div>
+        <div class="card" id="dlCard"></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h2>Importar itinerario</h2>
+          <label class="drop" id="drop">
+            <svg><use href="#i-up"/></svg>
+            <b>Elige o arrastra tu archivo</b>
+            <span class="small">Excel (.xlsx, .xls), .ods, .csv, o un .json exportado de esta app.</span>
+            <input class="vh" type="file" id="file" accept=".xlsx,.xls,.ods,.csv,.tsv,.json">
+          </label>
+          <div id="prev"></div>
+          <div class="row"><button class="btn" data-dl="tpl"><svg><use href="#i-down"/></svg>Descargar plantilla Excel</button></div>
+        </div>
+        <div class="card" id="setCard"></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h2>Mis viajes</h2><div class="trips" id="trips"></div><form class="row" id="joinF" style="margin-top:12px"><input class="inp" id="joinI" style="flex:1 1 200px;margin:0" placeholder="Pega aquí el enlace de un viaje" aria-label="Enlace de un viaje" autocomplete="off"><button class="btn" type="submit">Abrir</button></form><div class="row"><button class="btn" id="newTrip"><svg><use href="#i-plus"/></svg>Viaje nuevo</button><button class="btn" id="sampleTrip">Abrir el ejemplo</button></div></div>
+        <div class="card" id="instCard"></div>
+        <div class="card" id="spaceCard" hidden></div>
+      </div>
+      <div class="card" id="aboutCard"></div>
+      <div class="sec card">
+        <h2>Cómo preparar el Excel</h2>
+        <p style="margin-top:0">Vale casi cualquier Excel con el itinerario organizado por días, por ejemplo:</p>
+        <ul class="small" style="margin-top:0">
+          <li>Una tabla con columnas (Fecha o Día, Hora, Actividad…). Las filas sin fecha heredan la de arriba.</li>
+          <li>Bloques con un título por día: «Día 1 – Lisboa», «Lunes 15/12», «Martes, 16 de diciembre».</li>
+          <li>Una hoja por día («Día 1», «Día 2»…).</li>
+          <li>Una cuadrícula con un día por columna y la hora o la franja (mañana, tarde, noche) a la izquierda.</li>
+          <li>Una sola columna de texto, con la hora delante: «10:00 Museo».</li>
+          <li>Para la <b>Lista</b>: una hoja Lista, Equipaje o Preparativos, o dentro del itinerario un título «Antes de salir» o «Durante el viaje» con las cosas debajo. También «Pendiente: comprar entradas» o una columna «Pendiente».</li>
+        </ul>
+        <p>Antes de crear el viaje verás qué ha entendido cada día y podrás cambiar la fecha de inicio. Si quieres el formato más seguro, usa la plantilla: una hoja <b>Itinerario</b> y, si quieres, otra <b>Lista</b> con lo que hay que hacer o llevar. Las hojas de gastos no se importan.</p>
+        <div class="tbl"><table>
+          <thead><tr><th>Hoja</th><th>Columnas</th><th>Ejemplo</th></tr></thead>
+          <tbody>
+            <tr><td>Itinerario</td><td>Fecha (o Día 1, Día 2…), Hora, Actividad, Ciudad, Dirección, Tipo, Latitud, Longitud, Notas, Reserva</td><td>26/12/2026 · 16:00 · Castelo de São Jorge · Lisboa · visita</td></tr>
+            <tr><td>Lista (opcional)</td><td>Cuándo (antes de salir / durante el viaje), Tarea, Para, Hecho</td><td>Antes de salir · Pasaportes · Ana · sí</td></tr>
+            <tr><td>Viaje (opcional)</td><td>Pares clave–valor: Nombre, Viajeros, Inicio</td><td>Viajeros · Ana, Luis</td></tr>
+          </tbody>
+        </table></div>
+        <p class="small">Tipos: vuelo, tren, bus, coche, hotel, comida, visita, otro. Coordenadas: columnas Latitud/Longitud, una columna «Coordenadas» con «38.71, -9.13» o un enlace de Google Maps. Si faltan, la app las busca por nombre con OpenStreetMap, o puedes situarlas tocando el mapa.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="lb" aria-label="Foto del álbum"><div class="lbtop"><span id="lbN"></span><button id="lbP" aria-label="Foto anterior">‹</button><button id="lbNx" aria-label="Foto siguiente">›</button><button id="lbX" aria-label="Cerrar">×</button></div><div class="lbs" id="lbs"></div><div class="lbinfo" id="lbI"></div></dialog>
+<dialog id="docv" aria-label="Billete o reserva"><div class="lbtop"><span id="dvN"></span><button id="dvP" aria-label="Documento anterior">‹</button><button id="dvNx" aria-label="Documento siguiente">›</button><button id="dvX" aria-label="Cerrar">×</button></div><div class="dvb" id="dvB"></div><div class="lbinfo row" id="dvA" style="margin:0"></div></dialog>
+<div id="book" hidden role="dialog" aria-modal="true" aria-label="Libro del viaje"><div class="bkbar"><b>Libro del viaje</b><button class="ib" id="bkX" aria-label="Cerrar el libro">×</button><div class="bkr"><label>Fotos/día <select id="bkN" aria-label="Fotos por día"><option value="6">6</option><option value="12" selected>12</option><option value="all">Todas</option></select></label><button class="btn sm pri" id="bkP">PDF o imprimir</button><button class="btn sm" id="bkD">Descargar</button></div></div><span id="bkS" class="small" aria-live="polite"></span><div id="bookC" class="bk"></div></div>
+<dialog id="dlg"><form id="dlgF" method="dialog"></form></dialog>
+<div class="toast" id="toast" hidden role="status"><span id="toastT"></span><button id="toastB" hidden>Deshacer</button></div>
+
+<script src="lib/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

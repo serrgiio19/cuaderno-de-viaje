@@ -42,7 +42,7 @@ header p{margin:2px 0 0;font-size:15px;opacity:.9}
 .prog{text-align:right;flex:none}
 .prog b{display:block;font:700 28px/1 "Barlow Condensed",sans-serif}
 .prog small{font-size:13px;opacity:.85;white-space:nowrap}
-nav{grid-area:n;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+nav{grid-area:n;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
 nav button{border:0;background:none;padding:8px 4px 6px;display:grid;justify-items:center;gap:2px;font-size:13px;font-weight:600;color:var(--mut);min-height:56px}
 nav button[aria-selected=true]{color:var(--blue)}
 nav svg{width:24px;height:24px}
@@ -298,6 +298,47 @@ span.dchip .x{padding:4px 10px;font-size:18px;border-left:1px solid color-mix(in
 .link{display:flex;gap:8px;margin-top:10px}
 .link input{flex:1;font-size:14px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--pan);min-height:44px}
 .steps{padding-left:22px;margin:10px 0}.steps li{margin:6px 0}
+textarea{resize:vertical}
+/* info */
+.kv{margin:0}
+.kv>div{display:grid;grid-template-columns:7em minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.kv dt{font-weight:600;color:var(--mut);font-size:14px;padding-top:1px}
+.kv dd{margin:0;font-size:15px;overflow-wrap:anywhere}
+.kv a,.card p a{color:var(--blue)}
+.ctry h2 .flag{font-size:30px;line-height:1}
+.ctry h2 .small{font:400 14px Barlow,sans-serif;flex-basis:100%;margin-top:-6px}
+.fxc{display:grid;grid-template-columns:minmax(0,7em) auto;gap:6px 8px;align-items:center;margin:8px 0 4px}
+.fxc .inp{width:100%;margin:0;padding:8px 10px;min-height:42px}
+.card h2 .btn{margin-left:auto}
+.pre{white-space:pre-wrap}
+#v-info .grid2{align-items:start}
+/* recomendaciones y diario */
+.tda{display:flex;gap:6px}
+.ib.x{font-size:26px;line-height:1;font-weight:400}
+.rtag{font-style:normal;font-weight:600;font-size:12px;color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,var(--bg));border-radius:6px;padding:0 6px}
+.dy{border-left:3px solid color-mix(in srgb,var(--blue) 45%,var(--line));padding:2px 0 2px 12px;margin:10px 0}
+.dy p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dy small{color:var(--mut);font-size:13px}
+/* libro del viaje */
+#book{position:fixed;inset:0;z-index:3000;overflow:auto;background:#d9dde8;overscroll-behavior:contain;color-scheme:light}
+.bkbar{position:sticky;top:0;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:max(8px,env(safe-area-inset-top)) 12px 8px;background:#2340d8;color:#fff}
+.bkbar b{margin-right:auto;font:700 24px/1 "Barlow Condensed",sans-serif}
+.bkr{display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-basis:100%}
+.bkbar label{display:flex;gap:6px;align-items:center;font-size:14px}
+.bkbar select{font-size:15px;padding:4px 2px;border-radius:8px;border:0;min-height:36px;background:#fff;color:#0e1430}
+.bkbar .btn{background:#ffffff26;color:#fff;border-color:#ffffff40}
+.bkbar .btn.pri{background:#fff;color:#2340d8;border-color:#fff}
+.bkbar .ib{background:#ffffff26;border-color:#ffffff40;color:#fff;font-size:26px;line-height:1}
+#bkS{display:block;text-align:center;padding:8px 12px 0;color:#3d4566;min-height:28px}
+#book .bk{margin:8px auto 40px;border-radius:6px;box-shadow:0 4px 30px #0002}
+@media print{
+  html:has(#book:not([hidden])),body:has(#book:not([hidden])){height:auto;overflow:visible;display:block;background:#fff}
+  body:has(#book:not([hidden]))>*:not(#book){display:none!important}
+  #book{position:static;overflow:visible;background:#fff}
+  #book .bkbar,#bkS{display:none!important}
+  #book .bk{margin:0;box-shadow:none;max-width:none;padding:0;border-radius:0}
+}
+@page{margin:14mm}
 @media(min-width:900px){
 body{grid-template-areas:"h" "n" "m";grid-template-rows:auto auto minmax(0,1fr)}
 nav{display:flex;gap:4px;padding:0 max(16px,4vw);border-top:0;border-bottom:1px solid var(--line)}
@@ -338,6 +379,8 @@ header{padding-inline:max(16px,4vw)}
 <symbol id="i-nav" viewBox="0 0 24 24"><path fill="currentColor" d="M21.7 11.3 12.7 2.3a1 1 0 0 0-1.4 0l-9 9a1 1 0 0 0 0 1.4l9 9a1 1 0 0 0 1.4 0l9-9a1 1 0 0 0 0-1.4M14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5z"/></symbol>
 <symbol id="i-doc" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 7.5V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.5a2.5 2.5 0 0 0 0 5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-6.5a2.5 2.5 0 0 0 0-5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1.5 2.5" d="M15 5v14"/></symbol>
 <symbol id="i-walk" viewBox="0 0 24 24"><path fill="currentColor" d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4M9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6a2 2 0 0 0-2.5-.8L6 8.3V13h2V9.6z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3"/></g></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zm0 0v13"/></symbol>
 <symbol id="i-l" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m15 5-7 7 7 7"/></symbol>
 <symbol id="i-r" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m9 5 7 7-7 7"/></symbol>
 </defs>
@@ -351,6 +394,7 @@ header{padding-inline:max(16px,4vw)}
 <nav role="tablist" aria-label="Secciones">
   <button role="tab" id="tab-itinerario" data-v="itinerario" aria-selected="true"><svg><use href="#i-route"/></svg>Itinerario</button>
   <button role="tab" id="tab-lista" data-v="lista" aria-selected="false"><svg><use href="#i-list"/></svg>Lista</button>
+  <button role="tab" id="tab-info" data-v="info" aria-selected="false"><svg><use href="#i-info"/></svg>Info</button>
   <button role="tab" id="tab-album" data-v="album" aria-selected="false"><svg><use href="#i-photo"/></svg>Álbum</button>
   <button role="tab" id="tab-viaje" data-v="viaje" aria-selected="false"><svg><use href="#i-cog"/></svg>Viaje</button>
 </nav>
@@ -374,6 +418,7 @@ header{padding-inline:max(16px,4vw)}
     </div>
   </section>
   <section class="view" id="v-lista" aria-label="Lista"></section>
+  <section class="view" id="v-info" aria-label="Info"></section>
   <section class="view" id="v-album" aria-label="Álbum"></section>
   <section class="view" id="v-viaje" aria-label="Viaje">
     <div class="wrap">
@@ -429,6 +474,7 @@ header{padding-inline:max(16px,4vw)}
 
 <dialog id="lb" aria-label="Foto del álbum"><div class="lbtop"><span id="lbN"></span><button id="lbP" aria-label="Foto anterior">‹</button><button id="lbNx" aria-label="Foto siguiente">›</button><button id="lbX" aria-label="Cerrar">×</button></div><div class="lbs" id="lbs"></div><div class="lbinfo" id="lbI"></div></dialog>
 <dialog id="docv" aria-label="Billete o reserva"><div class="lbtop"><span id="dvN"></span><button id="dvP" aria-label="Documento anterior">‹</button><button id="dvNx" aria-label="Documento siguiente">›</button><button id="dvX" aria-label="Cerrar">×</button></div><div class="dvb" id="dvB"></div><div class="lbinfo row" id="dvA" style="margin:0"></div></dialog>
+<div id="book" hidden role="dialog" aria-modal="true" aria-label="Libro del viaje"><div class="bkbar"><b>Libro del viaje</b><button class="ib" id="bkX" aria-label="Cerrar el libro">×</button><div class="bkr"><label>Fotos/día <select id="bkN" aria-label="Fotos por día"><option value="6">6</option><option value="12" selected>12</option><option value="all">Todas</option></select></label><button class="btn sm pri" id="bkP">PDF o imprimir</button><button class="btn sm" id="bkD">Descargar</button></div></div><span id="bkS" class="small" aria-live="polite"></span><div id="bookC" class="bk"></div></div>
 <dialog id="dlg"><form id="dlgF" method="dialog"></form></dialog>
 <div class="toast" id="toast" hidden role="status"><span id="toastT"></span><button id="toastB" hidden>Deshacer</button></div>
 

@@ -424,7 +424,8 @@ let T = null, unwatch = null;
 const ui = { view: 'itinerario', day: null, sel: null, pick: null, big: false, imp: null, upDay: 'auto', leg: null };
 // cur, budget y rates eran de los gastos: ya no se usan, pero se conservan al guardar para no borrar datos de viajes antiguos.
 // bytes: lo que ocupa el viaje en la nube (aproximado; ver «espacio en la nube»).
-const META = ['name', 'cur', 'budget', 'people', 'rates', 'created', 'sample', 'bytes'];
+// info: «Datos importantes» (pestaña Info); closed: fecha en que se cerró el viaje; recOff: recomendaciones que alguien quitó de la Lista.
+const META = ['name', 'cur', 'budget', 'people', 'rates', 'created', 'sample', 'bytes', 'info', 'closed', 'recOff'];
 const metaOf = t => { const m = {}; for (const k of META) m[k] = t[k] ?? null; return m; };
 const ST = () => stores[T.where];
 const P = (k, id) => 'trips/' + T.id + '/' + k + '/' + id;
@@ -434,8 +435,9 @@ function listUp(id, o) { const i = LIST.findIndex(x => x.id === id); if (i >= 0)
 function wErr(e) { console.warn(e); toast('No se pudo guardar el cambio' + (e?.code === 'permission-denied' ? ': sin permiso en la base de datos' : '')); }
 // La lista vive en «todos», que necesita las reglas de Firebase de esta versión: si aún no se han publicado, se avisa de eso.
 function tErr(e) { if (e?.code !== 'permission-denied') return wErr(e); console.warn(e); if (T) T.todoErr = e.code; toast('La lista aún no funciona en la nube: falta publicar las reglas nuevas en Firebase'); schedRender(); }
-function put(k, item) { const a = T[k], i = a.findIndex(x => x.id === item.id); if (i >= 0) a[i] = item; else a.push(item); ST().set(P(k, item.id), item).catch(k === 'todos' ? tErr : wErr); schedRender(); }
-function drop(k, id) { T[k] = T[k].filter(x => x.id !== id); ST().del(P(k, id)).catch(k === 'todos' ? tErr : wErr); schedRender(); }
+const errOf = k => k === 'todos' ? tErr : k === 'diary' ? dErr : wErr;
+function put(k, item) { const a = T[k], i = a.findIndex(x => x.id === item.id); if (i >= 0) a[i] = item; else a.push(item); ST().set(P(k, item.id), item).catch(errOf(k)); schedRender(); }
+function drop(k, id) { T[k] = T[k].filter(x => x.id !== id); ST().del(P(k, id)).catch(errOf(k)); schedRender(); }
 function saveMeta() { ST().set('trips/' + T.id, metaOf(T)).catch(wErr); listUp(T.id, { name: T.name }); schedRender(); }
 
 // Lo que llega de la base de datos se comprueba antes de pintarlo: ids y fechas con el formato que genera la app
@@ -446,7 +448,7 @@ const clean = a => a.filter(okItem).map(okDate);
 function openTrip(id, where) {
   unwatch?.(); unwatch = null;
   if (!stores[where]) { T = null; showMissing(where === 'cloud' ? 'nocloud' : 'missing'); return; }
-  T = { id, where, name: (LIST.find(x => x.id === id)?.name) || 'Viaje', people: [], stops: [], todos: [], photos: [], got: {}, fresh: {}, ready: false };
+  T = { id, where, name: (LIST.find(x => x.id === id)?.name) || 'Viaje', people: [], stops: [], todos: [], photos: [], diary: [], got: {}, fresh: {}, ready: false };
   ui.sel = null; ui.day = null; ui.dayPicked = false; ui.pendDay = 0;
   listUp(id, { where, last: Date.now() });
   const t = T;
@@ -456,12 +458,15 @@ function openTrip(id, where) {
       if (!m) { if (!fromCache) { t.got.meta = 'missing'; schedRender(); } return; }
       for (const k of META) if (m[k] != null) t[k] = m[k];
       t.people = Array.isArray(t.people) ? t.people : [];
-      t.got.meta = 1; listUp(id, { name: t.name }); schedRender(); },
+      t.recOff = Array.isArray(t.recOff) ? t.recOff.filter(k => typeof k === 'string') : [];
+      t.got.meta = 1; if (typeof t.closed !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(t.closed)) t.closed = null;
+      listUp(id, { name: t.name, closed: t.closed || '' }); schedRender(); },
     stops(a, fc) { if (T === t) { t.stops = clean(a); t.got.stops = 1; t.fresh.stops = !fc; schedRender(); prefetchDocs(); } },
     todos(a) { if (T === t) { t.todos = clean(a); t.got.todos = 1; t.todoErr = ''; schedRender(); } },
     photos(a, fc) { if (T === t) { t.photos = clean(a); t.got.photos = 1; t.fresh.photos = !fc; schedRender(); } },
+    diary(a) { if (T === t) { t.diary = clean(a); t.got.diary = 1; t.diaryErr = ''; schedRender(); } },
     status(s) { if (T === t) { t.sync = s; renderSync(); } },
-    error(e, k) { if (T !== t) return; console.warn(e); if (k === 'todos') { t.todoErr = e?.code || 'error'; t.got.todos = 1; } else t.err = e?.code || 'error'; schedRender(); },
+    error(e, k) { if (T !== t) return; console.warn(e); if (k === 'todos') { t.todoErr = e?.code || 'error'; t.got.todos = 1; } else if (k === 'diary') { t.diaryErr = e?.code || 'error'; t.got.diary = 1; } else t.err = e?.code || 'error'; schedRender(); },
   });
   setHash();
 }
@@ -836,7 +841,7 @@ function renderOverview() {
     const st = dayStops(t, d), ph = dayPhotos(t, d), cs = cities(st);
     const first = st.find(s => s.time)?.time, last = [...st].reverse().find(s => s.time)?.time;
     h += '<div class="dcard" data-day="' + d + '" tabindex="0" role="button" style="--c:' + dayC(t, d === 'none' ? '' : d) + '"><i></i><div><h2>' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' <span>' + esc(longD(d)) + '</span>') + (d === td ? '<span class="tag t">Hoy</span>' : '') + '</h2>' +
-      (st.length ? '<div class="rt">' + esc(cs.join(' → ') || '') + '</div><div class="small">' + st.length + (st.length === 1 ? ' parada' : ' paradas') + (first ? ' · ' + first + (last && last !== first ? '–' + last : '') : '') + (st.every(s => s.done) ? ' · hecho' : '') + '</div>' +
+      (st.length ? '<div class="rt">' + esc(cs.join(' → ') || '') + '</div><div class="small">' + st.length + (st.length === 1 ? ' parada' : ' paradas') + (first ? ' · ' + first + (last && last !== first ? '–' + last : '') : '') + (st.every(s => s.done) ? ' · hecho' : '') + (d !== 'none' && dayDiary(t, d).length ? ' · diario' : '') + '</div>' +
         '<ul>' + st.slice(0, 4).map(s => '<li><b>' + esc(s.time || '·') + '</b> ' + esc(s.title) + '</li>').join('') + (st.length > 4 ? '<li>y ' + (st.length - 4) + ' más</li>' : '') + '</ul>' : '<div class="small">Día libre</div>') +
       (ph.length ? '<div class="thumbs">' + ph.slice(0, 4).map(p => '<img alt="" loading="lazy" src="' + esc(imgSrc(p.thumb)) + '">').join('') + (ph.length > 4 ? '<span>+' + (ph.length - 4) + '</span>' : '<span>' + ph.length + (ph.length === 1 ? ' foto' : ' fotos') + '</span>') + '</div>' : '') +
       '</div></div>'; }
@@ -858,6 +863,7 @@ function renderDay() {
   h += '<div class="row"><button class="btn" id="addStop2"><svg><use href="#i-plus"/></svg>Añadir parada a este día</button></div>';
   h += '<div class="sec"><h2>Fotos del día<label class="btn sm up"><svg><use href="#i-up"/></svg>Añadir fotos a este día<input class="vh" type="file" accept="image/*" multiple data-upday="' + (d === 'none' ? '' : d) + '"></label></h2><p class="small" id="upSt" style="margin:-4px 0 8px"></p>' +
     (ph.length ? '<div class="alb">' + ph.map((p, j) => '<button data-ph="' + j + '" data-phday="' + d + '" aria-label="Ver foto ' + (j + 1) + '"><img loading="lazy" alt="' + esc(p.caption || 'Foto ' + (j + 1)) + '" src="' + esc(imgSrc(p.thumb)) + '"></button>').join('') + '</div>' : '<p class="small">Aún no hay fotos de este día. Las que subáis en el Álbum se colocan aquí solas si se hicieron este día.</p>') + '</div>';
+  if (d !== 'none') h += diarySec(t, d);
   $('#iti').innerHTML = h; }
 function renderIti() { renderChips(); if (ui.day) renderDay(); else renderOverview(); }
 
@@ -866,9 +872,11 @@ function renderIti() { renderChips(); if (ui.day) renderDay(); else renderOvervi
 const TPH = { antes: 'Antes de salir', durante: 'Durante el viaje' };
 const SUGS = { antes: ['Pasaportes o DNI', 'Seguro de viaje', 'Tarjeta sanitaria europea', 'Descargar billetes y reservas', 'Cargadores y adaptador de enchufe', 'Descargar mapas sin conexión', 'Medicinas'], durante: ['Tarjeta de transporte', 'Reservar mesa para cenar', 'Recuerdos para casa'] };
 const phOf = x => x.ph === 'durante' ? 'durante' : 'antes';
+// Idea que ya está en la lista con otras palabras (por ejemplo, una recomendación)
+const SUGK = { 'Pasaportes o DNI': 'pasaport', 'Seguro de viaje': 'seguro', 'Tarjeta sanitaria europea': 'sanitaria', 'Cargadores y adaptador de enchufe': 'adaptador' };
 const tdRow = x => '<div class="td' + (x.done ? ' dn' : '') + '"><button class="tdc" data-tdone="' + esc(x.id) + '" aria-pressed="' + !!x.done + '" aria-label="' + (x.done ? 'Marcar como pendiente: ' : 'Marcar como hecho: ') + esc(x.text) + '"><svg><use href="#i-check"/></svg></button>' +
-  '<div class="tdt"><span>' + esc(x.text) + '</span>' + (x.who || x.done && x.dby ? '<small>' + esc([x.who ? 'Para ' + x.who : '', x.done && x.dby ? 'hecho por ' + x.dby : ''].filter(Boolean).join(' · ')) + '</small>' : '') + '</div>' +
-  '<button class="ib" data-tdedit="' + esc(x.id) + '" aria-label="Editar «' + esc(x.text) + '»"><svg><use href="#i-edit"/></svg></button></div>';
+  '<div class="tdt"><span>' + esc(x.text) + '</span>' + (x.rec || x.who || x.done && x.dby ? '<small>' + (x.rec ? '<i class="rtag">Recomendado</i> ' : '') + esc([x.who ? 'Para ' + x.who : '', x.done && x.dby ? 'hecho por ' + x.dby : ''].filter(Boolean).join(' · ')) + '</small>' : '') + '</div>' +
+  '<div class="tda">' + (x.rec && !x.done ? '<button class="ib x" data-tdrec="' + esc(x.id) + '" aria-label="Quitar la recomendación «' + esc(x.text) + '»">×</button>' : '') + '<button class="ib" data-tdedit="' + esc(x.id) + '" aria-label="Editar «' + esc(x.text) + '»"><svg><use href="#i-edit"/></svg></button></div></div>';
 function renderLista() {
   const t = T, v = $('#v-lista'), all = t.todos, dn = all.filter(x => x.done).length, r = range(t), started = !!(r && today() >= r[0]);
   const ph0 = ui.tdPh || (started ? 'durante' : 'antes');
@@ -883,14 +891,16 @@ function renderLista() {
     const xs = all.filter(x => phOf(x) === k), pend = xs.filter(x => !x.done).sort((a, b) => (a.at || 0) - (b.at || 0));
     h += '<div class="sec"><h2>' + l + '<span class="small">' + (pend.length ? pend.length + (pend.length === 1 ? ' pendiente' : ' pendientes') : xs.length ? 'todo hecho' : '') + '</span></h2>' +
       (pend.length ? '<div class="tds">' + pend.map(tdRow).join('') + '</div>' : '<p class="small" style="margin:0">' + (xs.length ? 'Todo hecho: lo tienes abajo, en «Completado».' : 'Nada todavía.') + '</p>');
-    const sg = off || k === 'antes' && started ? [] : SUGS[k].filter(s => { const w = norm(s.split(' ')[0]); return !all.some(x => norm(x.text) === norm(s) || w.length >= 6 && norm(x.text).startsWith(w)); });
+    const sg = off || k === 'antes' && started ? [] : SUGS[k].filter(s => { const w = norm(s.split(' ')[0]); return !all.some(x => norm(x.text) === norm(s) || w.length >= 6 && norm(x.text).startsWith(w) || SUGK[s] && norm(x.text).includes(SUGK[s])); });
     if (sg.length) h += '<div class="sugs"><span class="small">Ideas:</span>' + sg.slice(0, 5).map(s => '<button class="chip2" data-tdsug="' + esc(k + '|' + s) + '">+ ' + esc(s) + '</button>').join('') + '</div>';
+    if (k === 'antes' && xs.some(x => x.rec && !x.done)) h += '<p class="small" style="margin:8px 0 0">Las marcadas «Recomendado» las añade la app según el destino y el tiempo que suele hacer. Quita con × las que no te sirvan.</p>';
     h += '</div>'; }
   // Completado: lo hecho sale de su lista y se guarda aquí, también separado en antes de salir y durante el viaje
   if (dn) { h += '<details class="sec tddone" id="tdDone"' + (ui.tdDoneOpen ? ' open' : '') + '><summary><svg class="ok"><use href="#i-check"/></svg><b>Completado</b><span class="small">' + dn + (dn === 1 ? ' cosa' : ' cosas') + '</span></summary>';
     for (const [k, l] of Object.entries(TPH)) { const xs = all.filter(x => x.done && phOf(x) === k).sort((a, b) => (b.dat || 0) - (a.dat || 0));
       if (xs.length) h += '<h3 class="tdh">' + l + '<span class="small">' + xs.length + '</span></h3><div class="tds">' + xs.map(tdRow).join('') + '</div>'; }
     h += '</details>'; }
+  if (t.recOff?.length && !off) h += '<p class="small" style="margin-top:20px">Has quitado ' + t.recOff.length + (t.recOff.length === 1 ? ' recomendación' : ' recomendaciones') + '. <button class="btn sm" id="recBack">Volver a ponerlas</button></p>';
   v.innerHTML = h + '</div>';
   $('#tdDone')?.addEventListener('toggle', e => { ui.tdDoneOpen = e.target.open; });
   if (ui.tdFocus) { ui.tdFocus = false; $('#tdI')?.focus(); } }
@@ -904,7 +914,7 @@ function todoForm(id) {
     '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="tdX">Cancelar</button><button class="btn" type="button" id="tdDel" style="margin-left:auto;color:var(--tom)">Eliminar</button></div>';
   dF.onsubmit = e => { e.preventDefault(); const v = $('#tdT').value.trim(); if (!v) return; dlg.close(); put('todos', { ...x, text: v.slice(0, 120), ph: $('#tdW').value, who: $('#tdU').value }); };
   $('#tdX').onclick = () => dlg.close();
-  $('#tdDel').onclick = () => { dlg.close(); drop('todos', x.id); toast('Quitado de la lista', () => put('todos', x)); };
+  $('#tdDel').onclick = () => { dlg.close(); if (x.rec) return recDrop(x); drop('todos', x.id); toast('Quitado de la lista', () => put('todos', x)); };
   dlg.showModal(); }
 
 /* ---------- espacio en la nube ---------- */
@@ -917,7 +927,7 @@ const mb = n => n >= QUOTA ? (n / QUOTA).toFixed(2).replace('.', ',') + ' GB' : 
 const pcOf = b => Math.round(b / QUOTA * 100);
 function tripBytes(t) {
   let n = 2000 + JSON.stringify(t.stops).length + JSON.stringify(t.todos).length + 600 * (t.stops.length + t.todos.length);
-  for (const p of t.photos) n += 3500 + (p.thumb?.length || 0) + (p.arch ? 0 : (num(p.fz) || FULL_EST) + 3500);
+  for (const p of t.photos) n += 3500 + (p.thumb?.length || 0) + (p.arch && p.arch !== 2 ? 0 : (num(p.fz) || FULL_EST) + 3500);
   for (const s of t.stops) for (const d of s.docs || []) n += Math.ceil((num(d.size) || 0) * 4 / 3) + 3500 * (d.n || 1);
   return Math.round(n); }
 const cloudUse = () => { const cl = LIST.filter(x => x.where === 'cloud'), kn = cl.filter(x => x.bytes != null); return { n: kn.length, unk: cl.length - kn.length, b: kn.reduce((a, x) => a + x.bytes, 0) }; };
@@ -930,35 +940,20 @@ function spaceCheck() { clearTimeout(spT); spT = setTimeout(() => {
   if (ui.view === 'viaje') renderSpace(); }, 2500); }
 function spaceNote() {
   const pc = pcOf(cloudUse().b); if (pc < 80) return '';
-  return '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">La nube está al ' + pc + ' %.</b> ' + (pc >= 95 ? 'Si se llena, dejarán de guardarse los cambios.' : 'Queda poco espacio.') + ' Archiva las fotos de viajes terminados.</span><button class="btn sm" data-go="viaje">Ver espacio</button></div>'; }
+  return '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">La nube está al ' + pc + ' %.</b> ' + (pc >= 95 ? 'Si se llena, dejarán de guardarse los cambios.' : 'Queda poco espacio.') + ' Cierra los viajes que ya terminaron.</span><button class="btn sm" data-go="viaje">Ver espacio</button></div>'; }
 function renderSpace() {
   const el = $('#spaceCard'); if (!el || !T) return;
   if (!stores.cloud) { el.hidden = true; return; } el.hidden = false;
   for (const x of LIST) if (x.where === 'cloud' && x.bytes == null && x.id !== T.id && !spAsked.has(x.id)) { spAsked.add(x.id);
     stores.cloud.getMeta(x.id).then(m => { if (m && num(m.bytes) != null) { listUp(x.id, { bytes: num(m.bytes) }); if (ui.view === 'viaje') { renderSpace(); renderTrips(); } } }).catch(() => {}); }
-  const t = T, u = cloudUse(), pc = pcOf(u.b), mine = LIST.find(x => x.id === t.id)?.bytes, ph = t.photos.filter(p => !p.arch), na = t.photos.length - ph.length;
+  const t = T, u = cloudUse(), pc = pcOf(u.b), mine = LIST.find(x => x.id === t.id)?.bytes, ph = t.photos.filter(keepsOrig), na = t.photos.length - ph.length;
   let h = '<h2>Espacio en la nube</h2><div class="spbar' + (pc >= 95 ? ' bad' : pc >= 80 ? ' warn' : '') + '" role="img" aria-label="' + pc + ' % usado"><i style="width:' + Math.max(1, Math.min(100, u.b / QUOTA * 100)).toFixed(1) + '%"></i></div>' +
     '<p style="margin:0"><b>' + mb(u.b) + ' de 1 GB</b> · ' + pc + ' % (aprox.)</p>' +
     '<p class="small" style="margin:4px 0 0">Es el límite gratuito de Firebase para todos los viajes juntos' + (u.n ? ' (aquí se ' + (u.n === 1 ? 'cuenta el viaje compartido' : 'suman los ' + u.n + ' viajes compartidos') + ' de este móvil)' : '') + '. Si se llena, dejan de guardarse los cambios. Lo que más ocupa son las fotos.' + (u.unk ? ' ' + u.unk + (u.unk === 1 ? ' viaje aún no está calculado: ábrelo una vez.' : ' viajes aún no están calculados: ábrelos una vez.') : '') + '</p>';
   if (t.where !== 'cloud') h += '<p class="small">«' + esc(t.name) + '» está solo en este móvil: no ocupa espacio en la nube.</p>';
-  else h += '<p style="margin:12px 0 0">«' + esc(t.name) + '»: <b>' + (mine != null ? mb(mine) : 'calculando…') + '</b> · ' + t.photos.length + (t.photos.length === 1 ? ' foto' : ' fotos') + (na ? ' (' + na + ' archivadas)' : '') + '</p>' +
-    (ph.length ? '<div class="row"><button class="btn" id="arch">Archivar fotos…</button><span class="small">libera unos ' + mb(ph.reduce((a, p) => a + (num(p.fz) || FULL_EST), 0)) + '</span></div>' : '');
+  else h += '<p style="margin:12px 0 0">«' + esc(t.name) + '»: <b>' + (mine != null ? mb(mine) : 'calculando…') + '</b> · ' + t.photos.length + (t.photos.length === 1 ? ' foto' : ' fotos') + (na ? ' (' + na + ' en tamaño recuerdo)' : '') + '</p>' +
+    (ph.length ? '<div class="row"><button class="btn" id="arch">' + (t.closed ? 'Pasar las fotos nuevas a tamaño recuerdo…' : 'Cerrar el viaje…') + '</button><span class="small">libera unos ' + mb(ph.reduce((a, p) => a + (num(p.fz) || FULL_EST), 0) * .55) + '</span></div>' : '');
   el.innerHTML = h; }
-// Archivar: se borran de la nube los originales de las fotos y en el álbum se quedan las miniaturas.
-function archiveForm() {
-  const t = T, ph = t.photos.filter(p => !p.arch), r = range(t), b = ph.reduce((a, p) => a + (num(p.fz) || FULL_EST), 0); if (!ph.length) return;
-  dF.innerHTML = '<h2>Archivar las fotos</h2><p style="margin-top:0">Las ' + ph.length + ' fotos de «' + esc(t.name) + '» seguirán en el álbum, en tamaño pequeño (bien para verlas en el móvil), pero <b>los originales se borran de la nube</b>. Así se liberan unos ' + mb(b) + '.</p>' +
-    (r && today() <= r[1] ? '<div class="note"><span><b>El viaje aún no ha terminado.</b> Lo normal es archivar al volver, cuando ya estén todas las fotos.</span></div>' : '') +
-    '<ol class="steps"><li><b>Descarga los originales</b> y guarda el zip en un sitio seguro (el ordenador, Google Drive…).<div class="row" style="margin-top:6px"><button type="button" class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar fotos (.zip)</button></div><p class="small" id="arNote" style="margin:4px 0 0"></p></li>' +
-    '<li><label class="tog"><input type="checkbox" id="arOk"> Ya tengo el zip guardado</label></li><li>Quita los originales de la nube. <b>No se puede deshacer.</b></li></ol>' +
-    '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit" id="arGo" disabled>Quitar los originales</button><button class="btn" type="button" id="arX">Cancelar</button></div>';
-  $('#arOk').onchange = e => { $('#arGo').disabled = !e.target.checked; };
-  $('#arX').onclick = () => dlg.close();
-  dF.onsubmit = e => { e.preventDefault(); if (!$('#arOk').checked) return; dlg.close();
-    for (const p of ph) { ST().del(P('full', p.id)).catch(() => {}); fullCache.delete(p.id); put('photos', { ...p, arch: 1 }); }
-    toast(ph.length + (ph.length === 1 ? ' foto archivada' : ' fotos archivadas') + ': liberados unos ' + mb(b)); spaceCheck(); };
-  dlg.showModal(); }
-
 /* ---------- album ---------- */
 function albumGroups(t) {
   const g = new Map(), ds = tripDays(t);
@@ -975,7 +970,10 @@ function renderAlbum() {
   const t = T, v = $('#v-album'), gs = albumGroups(t), n = t.photos.length, who = new Set(t.photos.map(p => p.by).filter(Boolean));
   let h = '<div class="wrap"><div class="albh"><h2>Álbum</h2><span class="small">' + n + (n === 1 ? ' foto' : ' fotos') + (who.size ? ' de ' + who.size + (who.size === 1 ? ' persona' : ' personas') : '') + '</span></div>' +
     '<div class="row" style="margin-top:4px"><label class="small" for="upDay">Colocar en</label><select class="inp" id="upDay">' + dayOptions(t, ui.upDay, true) + '</select>' +
-    '<label class="btn pri up"><svg><use href="#i-up"/></svg>Subir fotos<input class="vh" type="file" accept="image/*" multiple data-upday="sel"></label>' + (n ? '<button class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar todas</button>' : '') + '</div><p class="small" id="upSt"></p>';
+    '<label class="btn pri up"><svg><use href="#i-up"/></svg>Subir fotos<input class="vh" type="file" accept="image/*" multiple data-upday="sel"></label>' + (n ? '<button class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar todas</button>' : '') + '<button class="btn" data-book="1"><svg><use href="#i-book"/></svg>Libro del viaje</button></div><p class="small" id="upSt"></p>';
+  const rr = range(t), orig = t.photos.filter(keepsOrig).length;
+  if (!t.sample && orig && rr && today() > rr[1]) h += '<div class="note"><span><b>' + (t.closed ? 'Hay ' + orig + (orig === 1 ? ' foto nueva' : ' fotos nuevas') + ' en tamaño original.' : '¿Ya habéis vuelto?') + '</b> ' + (t.closed ? 'Pásalas también a tamaño recuerdo para que ocupen menos.' : 'Cierra el viaje: descargas los originales y en la app las fotos se quedan en tamaño recuerdo, ocupando la mitad. Todo lo demás sigue igual.') + '</span><button class="btn sm" id="closeGo">' + (t.closed ? 'Reducir' : 'Cerrar el viaje') + '</button></div>';
+  else if (t.closed) h += '<p class="small" style="margin:4px 0 0">Viaje cerrado el ' + esc(longD(t.closed)) + ': las fotos están en tamaño recuerdo.</p>';
   if (t.where === 'cloud') h += spaceNote();
   if (t.where === 'local' && !t.sample) h += '<div class="note"><span>Este viaje está solo en este móvil. <b>Compártelo</b> para que los demás vean y suban fotos.</span><button class="btn sm" data-go="viaje">Compartir</button></div>';
   if (!n) h += '<div class="empty"><h2>Aún no hay fotos</h2><p>Sube las primeras: cada foto se coloca en el día del viaje en que se hizo.</p></div>';
@@ -1002,7 +1000,7 @@ const toData = b => new Promise((ok, ko) => { const r = new FileReader(); r.onlo
 async function uploadPhotos(files, forced) {
   const t = T; if (!t) return;
   if (!ME) await askName();
-  if (t.where === 'cloud' && pcOf(cloudUse().b) >= 95) toast('Casi no queda espacio en la nube: archiva las fotos de algún viaje terminado (Viaje → Espacio en la nube)');
+  if (t.where === 'cloud' && pcOf(cloudUse().b) >= 95) toast('Casi no queda espacio en la nube: cierra algún viaje terminado (Viaje → Espacio en la nube)');
   files = [...files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name));
   let ok = 0, i = 0, noDay = 0, outside = 0; const st = () => $('#upSt');
   for (const f of files) { i++; if (st()) st().innerHTML = '<span class="spin"></span> Subiendo ' + i + ' de ' + files.length + '…';
@@ -1025,7 +1023,7 @@ async function uploadPhotos(files, forced) {
 const fullCache = new Map();
 async function fullOf(p) {
   if (fullCache.has(p.id)) return fullCache.get(p.id);
-  if (p.arch) return imgSrc(p.thumb); // archivada: el original ya no está en la nube
+  if (p.arch && p.arch !== 2) return imgSrc(p.thumb); // archivada en una versión antigua: solo queda la miniatura
   const d = await ST().getFull(T.id, p.id).catch(() => null); const s = imgSrc(d?.data) || imgSrc(p.thumb);
   if (d?.data) fullCache.set(p.id, s); return s; }
 let lbList = [], lbI = 0, lbT = 0;
@@ -1040,7 +1038,7 @@ function lbInfo() {
   $('#lbI').innerHTML = '<div><b>' + esc(p.by || 'Alguien') + '</b>' + (p.time ? ' · ' + esc(p.time) : '') + '</div>' +
     '<div class="row" style="margin-top:6px"><label for="lbDay">Día</label><select id="lbDay">' + dayOptions(t, p.date || '', false) + '</select></div>' +
     '<input id="lbC" maxlength="200" placeholder="Añade un pie de foto" value="' + esc(p.caption || '') + '">' +
-    (p.arch ? '<p class="small" style="margin:0">Foto archivada: aquí se ve en tamaño pequeño; el original está en el zip que se descargó al archivar.</p>' : '') +
+    (p.arch === 2 ? '<p class="small" style="margin:0">Foto en tamaño recuerdo (el viaje se cerró): el original está en el zip que se descargó al cerrarlo.</p>' : p.arch ? '<p class="small" style="margin:0">Foto archivada: aquí se ve en tamaño pequeño; el original está en el zip que se descargó al archivar.</p>' : '') +
     '<div class="row"><button class="btn sm" id="lbD"><svg><use href="#i-down"/></svg>Descargar</button><button class="btn sm" id="lbDel">Borrar foto</button></div>';
   lbLoad(); }
 
@@ -1114,14 +1112,14 @@ async function geoSearch(q) {
   if (!r.ok) throw new Error('geo');
   return (await r.json()).map(x => ({ name: String(x.display_name || ''), lat: Math.round(+x.lat * 1e5) / 1e5, lon: Math.round(+x.lon * 1e5) / 1e5 })).filter(x => isFinite(x.lat) && isFinite(x.lon)); }
 async function locateAll() {
-  const t = T, todo = t.stops.filter(s => s.lat == null); if (!todo.length) return;
-  const b = $('#geoGo'); let n = 0, i = 0;
+  const t = T, todo = t.stops.filter(s => s.lat == null); if (!todo.length) { ui.locating = null; return; }
+  const b = $('#geoGo'); let n = 0, i = 0; ui.locating = t.id;
   for (const s of todo) { i++; if (b) { b.disabled = true; b.textContent = 'Buscando ' + i + ' de ' + todo.length + '…'; }
     try { let r = await geoSearch([s.title, s.address, s.city].filter(Boolean).join(', '));
       if (!r.length && s.address) r = await geoSearch([s.address, s.city].filter(Boolean).join(', '));
       if (!r.length && s.city) r = await geoSearch(s.city);
       if (r.length && T === t) { put('stops', { ...s, lat: r[0].lat, lon: r[0].lon }); n++; } } catch { toast('Sin conexión con el buscador de mapas'); break; } }
-  toast(n + ' de ' + todo.length + ' paradas ubicadas' + (n < todo.length ? '; sitúa el resto tocando el mapa' : '')); drawMap(true); }
+  ui.locating = null; toast(n + ' de ' + todo.length + ' paradas ubicadas' + (n < todo.length ? '; sitúa el resto tocando el mapa' : '')); drawMap(true); if (T === t) setTimeout(recMaybe, 4500); }
 function stopForm(id, draft) {
   const t = T, s = draft || t.stops.find(x => x.id === id) || { id: null, date: ui.day && ui.day !== 'none' ? ui.day : tripDays(t).slice(-1)[0] || today(), time: '', title: '', city: '', address: '', type: 'visita', lat: null, lon: null, notes: '', ref: '' };
   dF.innerHTML = '<h2>' + (s.id ? 'Editar parada' : 'Nueva parada') + '</h2>' +
@@ -1215,7 +1213,7 @@ async function applyImport(mode) {
   else await createTrip({ meta: { name: r.name, people: r.meta.people || [] }, stops: r.stops, todos: r.todos });
   ui.day = null; go('itinerario'); setTimeout(() => drawMap(true), 300);
   toast('Viaje importado: ' + r.stops.length + ' paradas' + (r.todos.length ? ' y ' + r.todos.length + ' cosas en la lista' : ''));
-  if (r.stops.some(s => s.lat == null)) setTimeout(locateAll, 800); }
+  if (r.stops.some(s => s.lat == null)) { ui.locating = T?.id; setTimeout(locateAll, 800); } }
 
 /* ---------- share / trips / settings ---------- */
 const tripLink = id => location.origin + location.pathname + '#/' + id;
@@ -1243,8 +1241,8 @@ function renderShare() {
   $('#shareCard').innerHTML = h; }
 function renderDl() {
   const t = T, n = t.photos.length;
-  const it = [['xlsx', 'Excel (.xlsx)', 'Itinerario y lista; se puede volver a importar'], ['ics', 'Calendario (.ics)', 'Cada parada como evento en tu agenda'], ['html', 'Copia sin conexión (.html)', 'Se abre en cualquier navegador, sin internet'], ['json', 'Copia de seguridad (.json)', 'Para pasar el viaje a otra copia de la app']];
-  if (n) it.push(['zip', 'Fotos del álbum (.zip)', n + (n === 1 ? ' foto' : ' fotos') + ', ordenadas por día' + (t.photos.some(p => p.arch) ? ' (las archivadas, en tamaño pequeño)' : '')]);
+  const it = [['book', 'Libro del viaje (PDF)', 'Itinerario, diario y fotos, para imprimir o guardar en PDF'], ['xlsx', 'Excel (.xlsx)', 'Itinerario y lista; se puede volver a importar'], ['ics', 'Calendario (.ics)', 'Cada parada como evento en tu agenda'], ['html', 'Copia sin conexión (.html)', 'Se abre en cualquier navegador, sin internet'], ['json', 'Copia de seguridad (.json)', 'Para pasar el viaje a otra copia de la app']];
+  if (n) it.push(['zip', 'Fotos del álbum (.zip)', n + (n === 1 ? ' foto' : ' fotos') + ', ordenadas por día' + (t.photos.some(p => p.arch === 2) ? ' (en tamaño recuerdo: el viaje se cerró)' : t.photos.some(p => p.arch) ? ' (las archivadas, en tamaño pequeño)' : '')]);
   $('#dlCard').innerHTML = '<h2>Descargar el viaje</h2><p class="small" style="margin:0">Para tenerlo aunque no haya conexión, o pasárselo a quien no use la app.</p><div class="dls">' +
     it.map(([k, a, b]) => '<button class="dlb" data-dl="' + k + '"><svg><use href="#i-down"/></svg><span><b>' + a + '</b><small>' + b + '</small></span></button>').join('') + '</div><p class="small" id="dlNote"></p>'; }
 function renderSettings() {
@@ -1256,9 +1254,10 @@ function renderSettings() {
     '<div class="row"><button class="btn pri" type="submit">Guardar ajustes</button></div></form>'; }
 function renderAbout() { const el = $('#aboutCard'); if (!el) return;
   el.innerHTML = '<h2>Acerca de la app</h2><p class="small" style="margin-top:0">Mapa y búsqueda de lugares: © <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">colaboradores de OpenStreetMap</a>. Rutas a pie y en coche: <a target="_blank" rel="noopener" href="https://routing.openstreetmap.de/about.html">FOSSGIS (OSRM)</a>. Horarios del transporte público: <a target="_blank" rel="noopener" href="https://transitous.org/sources/">Transitous</a>, un servicio de voluntarios (se le puede ayudar con un <a target="_blank" rel="noopener" href="https://transitous.org/donate/">donativo</a>).</p>' +
+    '<p class="small">Datos de los países (pestaña Info): fronteras de <a target="_blank" rel="noopener" href="https://github.com/rapideditor/country-coder">country-coder</a>; moneda, prefijo e idioma de <a target="_blank" rel="noopener" href="https://github.com/annexare/Countries">countries-list</a>; enchufes y voltaje: «Data provided and maintained by <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a>» (CC BY 4.0); emergencias de <a target="_blank" rel="noopener" href="https://github.com/fernando-195/emergency-and-helplines-api">emergency-and-helplines-api</a>, revisadas a mano; zonas horarias de la base de datos IANA. Cambio de moneda: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0).</p>' +
     (codeUrl ? '<p class="small">Código abierto de la app y contacto: <a target="_blank" rel="noopener" href="' + esc(codeUrl) + '">' + esc(codeUrl.replace(/^https:\/\//, '')) + '</a></p>' : ''); }
 function renderTrips() {
-  $('#trips').innerHTML = LIST.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).map(x => '<div class="trip' + (T && x.id === T.id ? ' cur' : '') + '"><div><b>' + esc(x.name || 'Viaje') + '</b><p>' + (x.where === 'cloud' ? 'Compartido' + (x.bytes != null ? ' · ' + mb(x.bytes) : '') : 'Solo en este móvil') + '</p></div>' +
+  $('#trips').innerHTML = LIST.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).map(x => '<div class="trip' + (T && x.id === T.id ? ' cur' : '') + '"><div><b>' + esc(x.name || 'Viaje') + '</b><p>' + (x.where === 'cloud' ? 'Compartido' + (x.bytes != null ? ' · ' + mb(x.bytes) : '') : 'Solo en este móvil') + (x.closed ? ' · Recuerdo' : '') + '</p></div>' +
     (T && x.id === T.id ? '<span class="tag">Abierto</span>' : '<button class="btn sm" data-open="' + esc(x.id) + '">Abrir</button>') +
     (x.where === 'cloud' ? '<button class="btn sm" data-forget="' + esc(x.id) + '">Quitar de aquí</button>' : '') + '<button class="btn sm" data-del="' + esc(x.id) + '">' + (x.where === 'cloud' ? 'Borrar para todos' : 'Borrar') + '</button></div>').join('') || '<p class="small">No hay viajes en este dispositivo.</p>'; }
 let instEv = null;
@@ -1322,6 +1321,7 @@ async function download(kind) {
   const t = T, base = fname(t?.name);
   const say = v => { const el = (dlg.open && $('#arNote')) || (ui.view === 'viaje' && $('#dlNote')); if (el) el.textContent = v; else toast(v); };
   try {
+    if (kind === 'book') return openBook();
     if (kind === 'tpl' || kind === 'xlsx') { await loadLib('lib/xlsx.full.min.js');
       const src = kind === 'tpl' ? (d => ({ ...d.meta, stops: d.stops.slice(0, 9).map(s => ({ ...s, done: false })), todos: d.todos.slice(0, 6).map(x => ({ ...x, done: false })) }))(sampleData()) : t;
       saveFile(kind === 'tpl' ? 'plantilla-viaje.xlsx' : base + '.xlsx', new Uint8Array(bookOf(src)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); }
@@ -1338,6 +1338,325 @@ async function download(kind) {
     say('Descargado'); }
   catch (e) { console.warn(e); say(e?.message === 'lib' ? 'No se pudo cargar lo necesario; revisa la conexión.' : 'No se pudo descargar.'); } }
 
+/* ---------- países: pestaña Info y recomendaciones de la Lista ---------- */
+// El país de cada parada sale de sus coordenadas con country-coder (las fronteras van dentro de la app: funciona sin conexión)
+// y sus datos, de paises.js (moneda, enchufes, voltaje, prefijo, idiomas, emergencias y zonas horarias; ver README → Datos de terceros).
+// Por internet, guardados en el móvil: el cambio de moneda (ExchangeRate-API, como mucho cada 12 h) y el tiempo que hizo esas
+// mismas fechas hace un año (Open-Meteo), que orienta sobre la ropa. Solo se manda la zona redondeada (unos 10 km), nunca el viaje.
+let GEO = null, geoP = null;
+const geoLoad = () => GEO ? Promise.resolve(GEO) : (geoP ??= Promise.all([loadLib('lib/country-coder.js'), import('./paises.js')])
+  .then(([, m]) => { if (!window.countryCoder) throw new Error('lib'); return (GEO = { cc: window.countryCoder, ...m }); }).catch(e => { geoP = null; throw e; }));
+const HOME = 'ES';
+const dName = (type, code) => { try { return new Intl.DisplayNames(['es'], { type }).of(code) || code; } catch { return code; } };
+const cName = cc => dName('region', cc);
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const ll = s => [+s.lon, +s.lat];
+// Países del viaje, en el orden en que se visitan: { cc, st (paradas), from, to (fechas), car (se va en coche) }
+function countriesOf(t) {
+  if (!GEO) return []; const m = new Map();
+  for (const s of sortStops(t.stops)) { if (s.lat == null) continue; let cc = null; try { cc = GEO.cc.iso1A2Code(ll(s)); } catch {} if (!cc) continue;
+    let g = m.get(cc); if (!g) m.set(cc, g = { cc, st: [], from: '', to: '', car: false });
+    g.st.push(s); if (s.date) { if (!g.from || s.date < g.from) g.from = s.date; if (s.date > g.to) g.to = s.date; }
+    if (s.type === 'coche' || s.legMode === 'coche') g.car = true; }
+  return [...m.values()]; }
+const abroad = gs => gs.filter(g => g.cc !== HOME);
+// Los que se enseñan: los de fuera; si todo el viaje es por España, España (solo con el tiempo)
+const shownC = gs => abroad(gs).length ? abroad(gs) : gs;
+const ctr = st => [st.reduce((a, s) => a + +s.lat, 0) / st.length, st.reduce((a, s) => a + +s.lon, 0) / st.length];
+// Zona horaria de una parada: la de la ciudad de referencia más cercana de su país
+function zoneOf(cc, s) { let b = null, bd = 1e9;
+  for (const [tz, la, lo] of GEO.PAIS[cc]?.[6] || []) { const d = (la - s.lat) ** 2 + ((lo - s.lon) * Math.cos(s.lat * Math.PI / 180)) ** 2; if (d < bd) { bd = d; b = tz; } }
+  return b; }
+const hmT = m => m % 60 ? (m >= 60 ? Math.floor(m / 60) + ' h ' : '') + (m % 60) + ' min' : m / 60 + ' h';
+function hourInfo(g) {
+  const zs = [...new Set(g.st.map(s => zoneOf(g.cc, s)).filter(Boolean))]; if (!zs.length) return '';
+  const when = g.from ? Date.parse(g.from + 'T12:00:00Z') : Date.now(), md = tzOff('Europe/Madrid', when);
+  const ps = [...new Map(zs.map(z => { const d = tzOff(z, when) - md; return [d, { z, d }]; })).values()];
+  const txt = d => d === 0 ? 'la misma hora que en España' : hmT(Math.abs(d)) + (d > 0 ? ' más' : ' menos') + ' que en España';
+  if (ps.length > 1) return ps.map(p => p.z.split('/').pop().replace(/_/g, ' ') + ': ' + txt(p.d)).join(' · ');
+  let now = ''; try { now = new Intl.DateTimeFormat('es', { timeZone: ps[0].z, hour: '2-digit', minute: '2-digit' }).format(Date.now()); } catch {}
+  return cap(txt(ps[0].d)) + (ps[0].d && now ? ' · ahora allí son las ' + now : ''); }
+
+// Enchufes: las clavijas españolas son C (planas, de cargador) y F (Schuko, con toma de tierra), que también entran en E.
+const PLUGS = { A: 'dos patas planas', B: 'dos planas y una redonda', C: 'dos redondas finas', D: 'tres redondas gruesas', E: 'dos redondas, con toma de tierra', F: 'Schuko, como en España', G: 'tres patas rectangulares', H: 'tres patas en V', I: 'dos planas en V', J: 'tres redondas, suizo', K: 'tres redondas, danés', L: 'tres redondas en línea', M: 'tres redondas grandes', N: 'tres redondas, brasileño' };
+// Adaptador que hace falta (letras), o '' si los enchufes españoles entran
+function plugNeed(pl) { if (!pl || /[EF]/.test(pl)) return ''; let a = pl.replace('C', ''); if (!a) return ''; if (/A/.test(a)) a = a.replace('B', ''); return a; }
+function plugInfo(pl, v) {
+  if (!pl) return v ? v + ' V' : '';
+  const need = plugNeed(pl), t = 'Tipo ' + pl.split('').join(', ') + (v ? ' · ' + v + ' V' : '') + '. ';
+  let s = need ? (pl.includes('C') ? 'Los cargadores planos de dos patas suelen entrar; para el resto, adaptador tipo ' + need.split('').join(' o ') + ' (' + PLUGS[need[0]] + ').' : 'Hace falta adaptador tipo ' + need.split('').join(' o ') + ' (' + PLUGS[need[0]] + ').') : 'Los enchufes de España sirven: no hace falta adaptador.';
+  if (v && v < 200) s += ' Ojo: la corriente es de ' + v + ' V. Los cargadores de móvil y portátil suelen aceptarla (pone «100-240 V» en la etiqueta); un secador o una plancha de España, no.';
+  return t + s; }
+const curOf = cc => GEO.PAIS[cc]?.[0] || '';
+const money = (v, c) => { try { return new Intl.NumberFormat('es', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol', maximumFractionDigits: v >= 1000 ? 0 : 2 }).format(v); } catch { return (Math.round(v * 100) / 100) + ' ' + c; } };
+const n2 = v => (Math.round(v * 100) / 100).toLocaleString('es', { maximumFractionDigits: 2 });
+
+// Cambio de moneda desde el euro (ExchangeRate-API, acceso abierto: pide no consultar más de una vez cada hora)
+const FXK = 'cdv.fx'; let FX = lsGet(FXK, null), fxP = null, fxBad = 0;
+function fxGet() {
+  if (FX && Date.now() - FX.at < 432e5 || fxP || !navigator.onLine || Date.now() - fxBad < 3e5) return;
+  fxP = fetch('https://open.er-api.com/v6/latest/EUR', { referrerPolicy: 'strict-origin' }).then(r => r.json())
+    .then(j => { if (j?.result !== 'success' || !j.rates) throw new Error('fx'); FX = { at: Date.now(), t: (+j.time_last_update_unix || 0) * 1000, rates: j.rates }; lsSet(FXK, FX); if (ui.view === 'info') schedRender(); })
+    .catch(e => { console.warn('cambio', e); fxBad = Date.now(); }).finally(() => { fxP = null; }); }
+function curInfo(c) {
+  if (!c) return '';
+  const nm = cap(dName('currency', c)) + ' (' + c + ')';
+  if (c === 'EUR') return esc(nm) + '. Como en España.';
+  const r = FX?.rates?.[c];
+  if (!r) return esc(nm) + '<br><span class="small">' + (navigator.onLine ? 'Buscando el cambio…' : 'El cambio saldrá cuando haya conexión.') + '</span>';
+  return esc(nm) + ': <b>1 € = ' + esc(money(r, c)) + '</b> · ' + esc(money(1, c)) + ' = ' + esc(money(1 / r, 'EUR')) +
+    '<div class="fxc"><input class="inp" inputmode="decimal" data-fx="' + c + '" data-fxs="l" value="' + esc(n2(r >= 50 ? 1000 : 10)) + '" aria-label="Cantidad en ' + esc(c) + '"><span>' + esc(c) + '</span><input class="inp" inputmode="decimal" data-fx="' + c + '" data-fxs="e" value="' + esc(n2((r >= 50 ? 1000 : 10) / r)) + '" aria-label="Cantidad en euros"><span>€</span></div>' +
+    '<span class="small">Cambio del ' + esc(FX.t ? shortD(ymd(new Date(FX.t))) : '') + '. El banco o la casa de cambio aplicarán el suyo.</span>'; }
+
+// Tiempo de esas fechas hace un año (o el que hizo, si el viaje ya pasó): Open-Meteo, archivo histórico
+const CLK = 'cdv.clim', CLIM = lsGet(CLK, {}), clP = {}, clBad = {};
+const addY = (d, n) => { const y = +d.slice(0, 4) + n, s = y + d.slice(4); return okD(y, +d.slice(5, 7), +d.slice(8, 10)) || y + '-02-28' + s.slice(10); };
+function climQ(g) {
+  if (!g.from) return null; let a = g.from, b = g.to || g.from; if (diffD(a, b) > 30) b = addD(a, 30);
+  const past = b <= addD(today(), -7); if (!past) { a = addY(a, -1); b = addY(b, -1); }
+  const [la, lo] = ctr(g.st), lat = Math.round(la * 10) / 10, lon = Math.round(lo * 10) / 10;
+  return { k: lat + ',' + lon + ',' + a + ',' + b, lat, lon, a, b, past }; }
+function climFetch(g) {
+  const q = climQ(g); if (!q) return Promise.resolve(null); if (CLIM[q.k]) return Promise.resolve(CLIM[q.k]);
+  if (clP[q.k]) return clP[q.k]; if (!navigator.onLine || Date.now() - (clBad[q.k] || 0) < 3e5) return Promise.resolve(null);
+  return clP[q.k] = fetch('https://archive-api.open-meteo.com/v1/archive?latitude=' + q.lat + '&longitude=' + q.lon + '&start_date=' + q.a + '&end_date=' + q.b + '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto', { referrerPolicy: 'strict-origin' })
+    .then(r => r.json()).then(j => { const d = j?.daily, f = a => (a || []).filter(x => typeof x === 'number'); const mx = f(d?.temperature_2m_max), mn = f(d?.temperature_2m_min), pr = f(d?.precipitation_sum);
+      if (!mx.length || !mn.length) throw new Error('clima');
+      const avg = a => Math.round(a.reduce((x, y) => x + y, 0) / a.length), c = { mx: Math.round(Math.max(...mx)), mxa: avg(mx), mn: Math.round(Math.min(...mn)), mna: avg(mn), rd: pr.filter(x => x >= 1).length, n: Math.max(mx.length, pr.length), past: q.past, at: Date.now() };
+      CLIM[q.k] = c; const ks = Object.keys(CLIM); if (ks.length > 40) ks.sort((x, y) => CLIM[x].at - CLIM[y].at).slice(0, ks.length - 40).forEach(k => delete CLIM[k]);
+      lsSet(CLK, CLIM); return c; })
+    .catch(e => { console.warn('clima', e); clBad[q.k] = Date.now(); return null; }).finally(() => { delete clP[q.k]; }); }
+const climTxt = c => (c.past ? 'Esos días' : 'Hace un año, esos mismos días') + ': máximas de unos ' + c.mxa + '° (hasta ' + c.mx + '°) y mínimas de unos ' + c.mna + '° (hasta ' + c.mn + '°); ' + (c.rd ? 'llovió ' + c.rd + ' de ' + c.n + (c.n === 1 ? ' día' : ' días') : 'no llovió') + '.';
+function climInfo(g) {
+  const q = climQ(g); if (!q) return '<span class="small">Sin fechas en el itinerario.</span>';
+  if (CLIM[q.k]) return esc(climTxt(CLIM[q.k])) + (CLIM[q.k].past ? '' : ' <span class="small">Orientativo: cada año es distinto.</span>');
+  if (!navigator.onLine) return '<span class="small">Saldrá cuando haya conexión.</span>';
+  if (clBad[q.k]) return '<span class="small">No disponible ahora.</span>';
+  climFetch(g).then(c => { if (c && ui.view === 'info') schedRender(); });
+  return '<span class="small"><span class="spin"></span> Buscando…</span>'; }
+
+// Entrada con pasaporte español, sanidad y móvil
+const EXT = 'https://www.exteriores.gob.es/es/ServiciosAlCiudadano/Paginas/Recomendaciones-de-viaje.aspx';
+function entryInfo(cc) {
+  const s = GEO.DNI.has(cc) ? 'Basta con el DNI o el pasaporte en vigor' + (GEO.SCHENGEN.has(cc) ? ' (espacio Schengen: normalmente sin control en la frontera).' : '.')
+    : GEO.ETA[cc] ? 'Pasaporte en vigor (el DNI no vale) y ' + GEO.ETA[cc] + ', que se pide por internet antes de salir.'
+    : 'Pasaporte en vigor (muchos países piden que le queden al menos 6 meses) y mira si hace falta visado.';
+  return esc(s) + ' <a target="_blank" rel="noopener" href="' + EXT + '">Recomendaciones de Exteriores</a>'; }
+const healthInfo = cc => GEO.TSE.has(cc) ? 'Con la Tarjeta Sanitaria Europea te atienden en la sanidad pública como a los de allí. Se pide gratis en la Seguridad Social.'
+  : 'La sanidad pública española no te cubre allí: lleva un seguro de viaje con asistencia médica.' + (cc === 'US' ? ' En EE. UU. un médico puede costar muchísimo.' : '');
+const roamInfo = cc => GEO.EEE.has(cc) ? 'Roaming como en casa: llamadas y datos de tu tarifa sin coste extra.' : 'Fuera de la UE el roaming puede salir caro: mira qué incluye tu tarifa o compra una eSIM o una tarjeta de allí.';
+// Números de teléfono que se pueden tocar para llamar (en un texto ya escapado)
+const telify = (s, short) => s.replace(short ? /(^|[^\d+#])(\d{2,4})(?![\d;])/g : /(^|[^\d#])(\+?\d[\d ]{6,}\d)/g, (m, a, n) => a + '<a href="tel:' + n.replace(/\s/g, '') + '">' + n + '</a>');
+function countryCard(g) {
+  const [cur, pl, volt, pre, langs, em] = GEO.PAIS[g.cc] || [], s0 = g.st[0], home = g.cc === HOME, cs = [...new Set(cities(g.st))];
+  const row = (k, v) => v ? '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>' : '';
+  let flag = ''; try { flag = GEO.cc.emojiFlag(ll(s0)) || ''; } catch {}
+  let h = '<div class="card ctry"><h2><span class="flag" aria-hidden="true">' + esc(flag) + '</span>' + esc(cName(g.cc)) + (cs.length ? '<span class="small">' + esc(cs.slice(0, 4).join(', ') + (cs.length > 4 ? '…' : '')) + '</span>' : '') + '</h2><dl class="kv">';
+  if (!home) {
+    let ds = ''; try { ds = GEO.cc.driveSide(ll(s0)); } catch {}
+    h += row('Hora', esc(hourInfo(g))) + row('Moneda', curInfo(cur)) + row('Enchufes', esc(plugInfo(pl, volt))) +
+      row('Emergencias', telify(esc(em || '112'), 1)) + (pre ? row('Prefijo', '+' + esc(pre) + ' <span class="small">· para llamar a España desde allí: +34</span>') : '') +
+      (langs?.length ? row('Idioma', esc(cap(langs.map(l => dName('language', l)).join(', ')))) : '') +
+      (ds ? row('Coche', ds === 'left' ? '<b>Se conduce por la izquierda</b>' : 'Se conduce por la derecha') : ''); }
+  h += row('Tiempo', climInfo(g));
+  if (!home) h += row('Entrada', entryInfo(g.cc)) + row('Sanidad', esc(healthInfo(g.cc))) + row('Móvil', esc(roamInfo(g.cc)));
+  return h + '</dl></div>'; }
+// «Datos importantes»: los rellena el grupo y se guardan en la ficha del viaje (info), así que también se ven sin conexión
+const INF = [['seguro', 'Seguro de viaje', 'Compañía, número de póliza y teléfono de asistencia'], ['contacto', 'Contacto de emergencia', 'A quién avisar en España y su teléfono'], ['embajada', 'Embajada o consulado', 'Dirección y teléfono de la de España allí'], ['otros', 'Otros datos', 'Wifi del alojamiento, alergias, grupo sanguíneo…']];
+const infoOf = t => t.info && typeof t.info === 'object' ? t.info : {};
+function infoCard(t) { const i = infoOf(t);
+  return '<div class="card"><h2>Datos importantes<button class="btn sm" id="infEd"><svg><use href="#i-edit"/></svg>' + (INF.some(([k]) => i[k]) ? 'Editar' : 'Rellenar') + '</button></h2>' +
+    '<p class="small" style="margin-top:0">Para tenerlos a mano en el viaje, también sin conexión. Los ve todo el que tiene el enlace: no pongas contraseñas ni números de tarjeta.</p><dl class="kv">' +
+    INF.map(([k, l]) => '<div><dt>' + l + '</dt><dd>' + (typeof i[k] === 'string' && i[k] ? '<span class="pre">' + telify(esc(i[k])) + '</span>' : '<span class="small">—</span>') + '</dd></div>').join('') + '</dl></div>'; }
+function infoForm() {
+  const t = T, i = infoOf(t);
+  dF.innerHTML = '<h2>Datos importantes</h2>' + INF.map(([k, l, ph]) => '<label class="f">' + l + '<textarea id="inf-' + k + '" rows="2" maxlength="500" placeholder="' + esc(ph) + '">' + esc(i[k] || '') + '</textarea></label>').join('') +
+    '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="infX">Cancelar</button></div>';
+  $('#infX').onclick = () => dlg.close();
+  dF.onsubmit = e => { e.preventDefault(); const n = {}; for (const [k] of INF) n[k] = $('#inf-' + k).value.trim().slice(0, 500); dlg.close(); t.info = n; if (T === t) { saveMeta(); toast('Datos guardados'); } };
+  dlg.showModal(); }
+function renderInfo() {
+  const t = T, v = $('#v-info'); let h = '<div class="wrap"><div class="albh"><h2>Info</h2><span class="small">Lo práctico de cada país del viaje</span></div>';
+  if (!GEO) { v.innerHTML = h + '<p class="small"><span class="spin"></span> Cargando…</p></div>';
+    geoLoad().then(() => { if (ui.view === 'info') renderInfo(); }, () => { if (ui.view === 'info') v.innerHTML = h + '<div class="empty"><h2>No se pudo cargar</h2><p>Revisa la conexión y vuelve a abrir esta pestaña.</p></div></div>'; }); return; }
+  const gs = shownC(countriesOf(t));
+  if (gs.some(g => g.cc !== HOME && curOf(g.cc) !== 'EUR')) fxGet();
+  h += '<div class="grid2" style="margin-top:4px">';
+  if (!gs.length) h += '<div class="card"><h2>Aún no hay sitios en el mapa</h2><p class="small" style="margin:0">Cuando las paradas tengan su ubicación, aquí saldrán la hora, la moneda, los enchufes, las emergencias y el tiempo de cada país.</p></div>';
+  else if (gs.length === 1 && gs[0].cc === HOME) h += '<div class="card ctry"><h2><span class="flag" aria-hidden="true">🇪🇸</span>España</h2><dl class="kv"><div><dt>Tiempo</dt><dd>' + climInfo(gs[0]) + '</dd></div></dl><p class="small" style="margin:10px 0 0">Viaje por España: ni moneda, ni enchufes, ni pasaporte. Emergencias, <a href="tel:112">112</a>.</p></div>';
+  else for (const g of gs) h += countryCard(g);
+  h += infoCard(t) + '</div>';
+  h += '<p class="small" style="margin-top:16px">Datos orientativos: los requisitos de entrada y los números cambian, compruébalos antes de salir. Enchufes: <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a> (CC BY 4.0). Cambio: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0). Más fuentes en Viaje → Acerca de la app.</p>';
+  v.innerHTML = h + '</div>'; }
+
+/* ---------- recomendaciones para la Lista ---------- */
+// Antes del viaje, la app añade a la Lista lo que suele hacer falta según los países y el tiempo (adaptador, moneda, ETA,
+// tarjeta sanitaria, roaming, ropa…). Van con «rec» y el id «r-<clave>»: así no se repiten aunque haya varios móviles, y la que
+// alguien quita se apunta en la ficha del viaje (recOff) para que no vuelva a salir.
+async function recsFor(t) {
+  const G = await geoLoad(), gs = countriesOf(t), ab = abroad(gs), out = [], P = G.PAIS;
+  const add = (key, text, kw) => { if (!out.some(x => x.key === key)) out.push({ key: key.replace(/[^\w-]/g, ''), text: text.slice(0, 120), kw }); };
+  const names = a => andList(a.map(g => cName(g.cc)));
+  const by = f => { const m = new Map(); for (const g of ab) { const k = f(g); if (k) { if (!m.has(k)) m.set(k, []); m.get(k).push(g); } } return m; };
+  for (const [pl, a] of by(g => plugNeed(P[g.cc]?.[1]))) add('plug-' + pl, 'Adaptador de enchufe tipo ' + pl.split('').join(' o ') + ' para ' + names(a), 'adaptador');
+  const lowV = ab.filter(g => P[g.cc]?.[2] && P[g.cc][2] < 200); if (lowV.length) add('volt', 'Mirar que los cargadores acepten ' + Math.min(...lowV.map(g => P[g.cc][2])) + ' V (' + names(lowV) + '); el secador de España no sirve', 'voltio');
+  for (const [c, a] of by(g => curOf(g.cc) !== 'EUR' && curOf(g.cc))) add('cur-' + c, 'Tarjeta sin comisión de cambio o algo de efectivo en ' + dName('currency', c) + ' (' + names(a) + ')');
+  for (const g of ab) if (!G.DNI.has(g.cc)) add('ent-' + g.cc, G.ETA[g.cc] ? cap('pedir ' + G.ETA[g.cc]) + ' y llevar pasaporte' : 'Pasaporte en vigor y mirar si ' + cName(g.cc) + ' pide visado');
+  if (ab.length && ab.every(g => G.DNI.has(g.cc))) add('doc', 'DNI o pasaporte en vigor de cada viajero', 'pasaport');
+  if (ab.some(g => G.TSE.has(g.cc))) add('tse', 'Tarjeta Sanitaria Europea de cada viajero (se pide gratis)', 'sanitaria');
+  const noTse = ab.filter(g => !G.TSE.has(g.cc)); if (noTse.length) add('seguro', 'Seguro de viaje con asistencia médica (' + names(noTse) + ')', 'seguro');
+  const noEu = ab.filter(g => !G.EEE.has(g.cc)); if (noEu.length) add('roam', 'Mirar el roaming del móvil en ' + names(noEu) + ' o comprar una eSIM', 'roaming');
+  const idp = ab.filter(g => g.car && !G.EEE.has(g.cc) && g.cc !== 'CH' && g.cc !== 'GB'); if (idp.length) add('idp', 'Permiso internacional de conducir para ' + names(idp) + ' (se pide en la DGT)', 'permisointernacional');
+  // Ropa según el tiempo de esas fechas hace un año (si en 8 s no hay respuesta, sin esto: se añadirá otro día)
+  const cl = (await Promise.race([Promise.all(shownC(gs).map(climFetch)), new Promise(r => setTimeout(() => r([]), 8000))])).filter(Boolean);
+  if (cl.length) { const mn = Math.min(...cl.map(c => c.mn)), mx = Math.max(...cl.map(c => c.mx)), wet = cl.reduce((a, c) => c.rd / c.n > a.rd / a.n ? c : a);
+    if (mn <= 5) add('abrigo', (mn <= 0 ? 'Abrigo, gorro y guantes' : 'Ropa de abrigo') + ': hace un año esos días hubo mínimas de ' + mn + '°', 'abrigo');
+    else if (mn <= 12) add('jersey', 'Un jersey o una chaqueta para la noche (hace un año, mínimas de ' + mn + '°)', 'jersey');
+    if (mx >= 28) add('calor', 'Ropa fresca, gorra y crema solar (hace un año, máximas de ' + mx + '°)', 'crema');
+    if (wet.rd / wet.n >= .3) add('lluvia', 'Paraguas o chubasquero (hace un año llovió ' + wet.rd + ' de ' + wet.n + ' días)', 'paraguas'); }
+  return out; }
+const recTried = new Set();
+function recMaybe() {
+  const t = T; if (!t || recTried.has(t.id) || t.sample || t.got.meta !== 1 || !t.got.stops || !t.got.todos || t.todoErr) return;
+  if (t.where === 'cloud' && !t.fresh.stops) return; // con los datos del servidor, no con una copia a medias del móvil
+  const r = range(t); if (!r || today() >= r[0] || !t.stops.some(s => s.lat != null) || ui.locating === t.id) return;
+  recTried.add(t.id); recRun(t); }
+async function recRun(t, manual) {
+  let rs; try { rs = await recsFor(t); } catch (e) { console.warn(e); if (manual) toast('No se pudieron preparar: revisa la conexión'); return; }
+  if (T !== t || t.todoErr) return;
+  const off = new Set(t.recOff || []), now = Date.now();
+  const add = rs.filter(x => !off.has(x.key) && !t.todos.some(y => y.id === 'r-' + x.key) && !(x.kw && t.todos.some(y => !y.rec && norm(y.text).includes(x.kw))));
+  if (!add.length) { if (manual) toast('No hay recomendaciones nuevas para este viaje'); return; }
+  add.forEach((x, i) => put('todos', { id: 'r-' + x.key, rec: x.key, text: x.text, ph: 'antes', who: '', done: false, by: '', at: now + i }));
+  const msg = (add.length === 1 ? 'Añadida 1 recomendación' : 'Añadidas ' + add.length + ' recomendaciones') + ' a la Lista según el destino y el tiempo. Quita las que no te sirvan.';
+  if ($('#toast').hidden) toast(msg); else setTimeout(() => toast(msg), 4200); }
+// Quitar una recomendación: se borra de la lista y no vuelve a salir en este viaje
+function recDrop(x) {
+  const t = T; drop('todos', x.id); t.recOff = [...new Set([...(t.recOff || []), x.rec])].slice(-80); saveMeta();
+  toast('Recomendación quitada', () => { put('todos', x); t.recOff = (t.recOff || []).filter(k => k !== x.rec); saveMeta(); }); }
+
+/* ---------- diario ---------- */
+// Cada viajero escribe una entrada por día: «diary/d-<fecha>-<código de su nombre>» con { date, by, text, at, up }.
+const hs = s => { let h = 5381; for (const ch of String(s)) h = (Math.imul(h, 33) ^ ch.codePointAt(0)) >>> 0; return h.toString(36); };
+const diaryId = d => 'd-' + d + '-' + hs(norm(ME) || ME);
+const dayDiary = (t, d) => (t.diary || []).filter(x => x.date === d && typeof x.text === 'string' && x.text.trim()).sort((a, b) => (a.at || 0) - (b.at || 0));
+function dErr(e) { if (e?.code !== 'permission-denied') return wErr(e); console.warn(e); if (T) T.diaryErr = e.code; toast('El diario aún no funciona en la nube: falta publicar las reglas nuevas en Firebase'); schedRender(); }
+async function diaryForm(d) {
+  if (!ME) await askName(); if (!ME || !T) return;
+  const t = T, id = diaryId(d), x = t.diary.find(y => y.id === id);
+  dF.innerHTML = '<h2>Diario · Día ' + dayN(t, d) + '</h2><p class="small" style="margin-top:0">' + esc(longD(d)) + '. Lo que quieras recordar del día: lo verán los demás y saldrá en el libro del viaje.</p>' +
+    '<label class="f">Escribe ' + esc(ME) + '<textarea id="dyT" rows="8" maxlength="4000" placeholder="Lo mejor del día, una anécdota, dónde comimos…">' + esc(x?.text || '') + '</textarea></label>' +
+    '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit">Guardar</button><button class="btn" type="button" id="dyX">Cancelar</button>' + (x ? '<button class="btn" type="button" id="dyDel" style="margin-left:auto;color:var(--tom)">Borrar</button>' : '') + '</div>';
+  $('#dyX').onclick = () => dlg.close();
+  if (x) $('#dyDel').onclick = () => { dlg.close(); drop('diary', id); toast('Entrada borrada', () => put('diary', x)); };
+  dF.onsubmit = e => { e.preventDefault(); const v = $('#dyT').value.trim().slice(0, 4000); dlg.close(); if (T !== t) return;
+    if (!v) { if (x) drop('diary', id); return; }
+    put('diary', { id, date: d, by: ME, text: v, at: x?.at || Date.now(), up: Date.now() }); toast('Guardado en el diario'); };
+  dlg.showModal(); setTimeout(() => $('#dyT')?.focus(), 60); }
+function diarySec(t, d) {
+  const dy = dayDiary(t, d), mine = dy.some(x => x.id === diaryId(d)), off = t.diaryErr === 'permission-denied';
+  return '<div class="sec"><h2>Diario<button class="btn sm" data-dyw="' + d + '"' + (off ? ' disabled' : '') + '><svg><use href="#i-edit"/></svg>' + (mine ? 'Editar lo mío' : 'Escribir') + '</button></h2>' +
+    (off ? '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">El diario aún no funciona en la nube.</b> Quien instaló la app tiene que publicar las reglas nuevas en Firebase (vienen con esta versión).</span></div>' : '') +
+    (dy.length ? dy.map(x => '<div class="dy"><p>' + esc(x.text) + '</p><small>' + esc(x.by || 'Alguien') + '</small></div>').join('') : '<p class="small" style="margin:0">¿Qué tal el día? Cada uno puede escribir aquí lo que quiera recordar. Saldrá en el libro del viaje.</p>') +
+    '<div class="row"><button class="btn sm" data-book="1"><svg><use href="#i-book"/></svg>Ver el libro del viaje</button></div></div>'; }
+
+/* ---------- libro del viaje ---------- */
+// Portada con la ruta, y cada día con sus paradas, el diario y unas fotos. Se imprime o se guarda en PDF con el navegador,
+// o se descarga como una página .html con las fotos dentro (se abre sin internet).
+const BKCSS = '.bk{background:#fff;color:#0e1430;max-width:820px;margin:0 auto;padding:28px 28px 48px;font:15px/1.5 Barlow,system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.bk h1{font:700 46px/1.05 "Barlow Condensed",system-ui,sans-serif;color:#2340d8;margin:0}.bk .bkm{color:#596181;margin:4px 0}.bk .bkc{break-after:page;padding-bottom:12px}' +
+  '.bk svg.bkmap{display:block;width:100%;height:auto;background:#f3f5fb;border-radius:12px;margin:18px 0 8px}.bk .bkst{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 0}.bk .bkst b{display:block;font:700 28px/1 "Barlow Condensed",system-ui,sans-serif}' +
+  '.bk .bkd{margin-top:30px}.bk .bkd>h2{font:700 28px/1.1 "Barlow Condensed",system-ui,sans-serif;border-left:6px solid var(--c);padding-left:10px;margin:0 0 2px;break-after:avoid}.bk .bkd>h2 small{display:block;font:400 15px Barlow,system-ui,sans-serif;color:#596181}' +
+  '.bk .bks{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:0 10px;padding:4px 0;border-bottom:1px solid #e2e6f1;font-size:14px;break-inside:avoid}.bk .bks b{font-variant-numeric:tabular-nums}.bk .bks span{color:#596181}' +
+  '.bk blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--c);background:#f6f7fb;border-radius:0 10px 10px 0;white-space:pre-wrap;break-inside:avoid}.bk blockquote cite{display:block;font-style:normal;color:#596181;font-size:13px;margin-top:4px}' +
+  '.bk .bkp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}.bk figure{margin:0;break-inside:avoid}.bk figure img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;display:block;background:#e9ecf3}' +
+  '.bk figcaption{font-size:12px;color:#596181;line-height:1.3;margin-top:2px}.bk .bkf{margin-top:36px;color:#596181;font-size:12px;text-align:center}' +
+  '@media(max-width:520px){.bk{padding:18px 14px 40px}.bk h1{font-size:36px}.bk .bkp{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+function routeSvg(t) {
+  const st = sortStops(t.stops).filter(s => s.lat != null && s.date); if (st.length < 2) return '';
+  const W = 640, H = 360, pd0 = 26, la = st.map(s => +s.lat), lo = st.map(s => +s.lon), k = Math.cos((Math.max(...la) + Math.min(...la)) / 2 * Math.PI / 180);
+  const x0 = Math.min(...lo) * k, y0 = Math.max(...la), w = Math.max(Math.max(...lo) * k - x0, 1e-4), h = Math.max(y0 - Math.min(...la), 1e-4), sc = Math.min((W - 2 * pd0) / w, (H - 2 * pd0) / h);
+  const ox = (W - w * sc) / 2, oy = (H - h * sc) / 2, P = s => [(+s.lon * k - x0) * sc + ox, (y0 - s.lat) * sc + oy].map(v => Math.round(v * 10) / 10);
+  let g = '', dots = '', lab = '', seen = new Set(), prev = null;
+  for (const d of tripDays(t)) { const ds = st.filter(s => s.date === d); if (!ds.length) continue; const c = dayC(t, d), pts = (prev ? [prev, ...ds] : ds).map(P);
+    if (pts.length > 1) g += '<polyline fill="none" stroke="' + c + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="' + pts.map(p => p.join(',')).join(' ') + '"/>';
+    for (const s of ds) { const [x, y] = P(s); dots += '<circle cx="' + x + '" cy="' + y + '" r="4" fill="#fff" stroke="' + c + '" stroke-width="2"/>';
+      if (s.city && !seen.has(s.city) && seen.size < 10) { seen.add(s.city); lab += '<text x="' + (x + 7) + '" y="' + (y - 6) + '">' + esc(s.city) + '</text>'; } }
+    prev = ds[ds.length - 1]; }
+  return '<svg class="bkmap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Ruta del viaje">' + g + dots + '<g font-family="Barlow,system-ui,sans-serif" font-size="13" font-weight="600" fill="#0e1430" stroke="#f3f5fb" stroke-width="3" paint-order="stroke">' + lab + '</g></svg>'; }
+const pickN = (a, n) => n === 'all' || a.length <= +n ? a : Array.from({ length: +n }, (_, i) => a[Math.round(i * (a.length - 1) / (+n - 1))]);
+function bookHtml(t, n) {
+  const r = range(t), ds = tripDays(t), cs = [...new Set(sortStops(t.stops).map(s => s.city).filter(Boolean))], dyN = (t.diary || []).filter(x => x.text?.trim()).length;
+  const cc = GEO ? shownC(countriesOf(t)).filter(g => g.cc !== HOME).map(g => cName(g.cc)) : [];
+  let h = '<section class="bkc"><h1>' + esc(t.name) + '</h1><p class="bkm">' + (r ? esc(r[0] === r[1] ? longD(r[0]) + ' de ' + r[0].slice(0, 4) : 'Del ' + longD(r[0]) + ' al ' + longD(r[1]) + ' de ' + r[1].slice(0, 4)) : '') + '</p>' +
+    (t.people.length ? '<p class="bkm">' + esc(andList(t.people)) + '</p>' : '') + routeSvg(t) +
+    '<p class="bkm">' + esc((cc.length ? andList(cc) + ' · ' : '') + cs.slice(0, 12).join(' → ')) + '</p>' +
+    '<div class="bkst"><span><b>' + ds.length + '</b>días</span><span><b>' + t.stops.length + '</b>paradas</span><span><b>' + t.photos.length + '</b>fotos</span>' + (dyN ? '<span><b>' + dyN + '</b>' + (dyN === 1 ? 'entrada de diario' : 'entradas de diario') + '</span>' : '') + '</div></section>';
+  for (const d of ds) { const st = dayStops(t, d), dy = dayDiary(t, d), ph = pickN(dayPhotos(t, d), n), c = dayC(t, d);
+    h += '<section class="bkd" style="--c:' + c + '"><h2>Día ' + dayN(t, d) + '<small>' + esc(cap(longD(d)) + (cities(st).length ? ' · ' + cities(st).join(' → ') : '')) + '</small></h2>' +
+      (st.length ? st.map(s => '<div class="bks"><b>' + esc(s.time || '') + '</b><div>' + esc(s.title) + (s.city || s.notes ? ' <span>· ' + esc([s.city, s.notes].filter(Boolean).join(' · ').slice(0, 160)) + '</span>' : '') + '</div></div>').join('') : '<p class="bkm">Día libre</p>') +
+      dy.map(x => '<blockquote>' + esc(x.text) + '<cite>— ' + esc(x.by || 'Alguien') + '</cite></blockquote>').join('') +
+      (ph.length ? '<div class="bkp">' + ph.map(p => '<figure><img alt="' + esc(p.caption || '') + '" data-pid="' + esc(p.id) + '" src="' + esc(bkCache.get(p.id) || imgSrc(p.thumb)) + '">' + (p.caption ? '<figcaption>' + esc(p.caption) + '</figcaption>' : '') + '</figure>').join('') + '</div>' : '') + '</section>'; }
+  return h + '<p class="bkf">Hecho con Cuaderno de viaje · ' + esc(longD(today())) + '</p>'; }
+// Fotos del libro: la grande reducida a 1000 px (suficiente para imprimir y no pesa tanto al descargar)
+const bkCache = new Map(); let bkRun = 0;
+async function bkImg(p) { if (bkCache.has(p.id)) return bkCache.get(p.id);
+  const s = await fullOf(p); let o = s;
+  if (s && s !== imgSrc(p.thumb)) try { o = await toData((await shrink(await dataToBlob(s), 1000, .8)).blob); } catch {}
+  if (o) bkCache.set(p.id, o); return o; }
+async function bookLoad(run) {
+  const ims = [...$('#bookC').querySelectorAll('img[data-pid]')], st = $('#bkS'); let i = 0;
+  const one = async () => { while (i < ims.length && run === bkRun) { const im = ims[i++], p = T?.photos.find(x => x.id === im.dataset.pid); if (!p) continue;
+    st.textContent = 'Cargando fotos: ' + i + ' de ' + ims.length + '…'; try { const s = await bkImg(p); if (s && run === bkRun) im.src = s; } catch {} } };
+  await Promise.all([one(), one(), one()]); if (run === bkRun) st.textContent = ims.length ? 'Fotos listas.' : ''; return run === bkRun; }
+function openBook() {
+  const t = T; if (!t) return; const b = $('#book'), n = $('#bkN').value || '12';
+  const fill = () => { $('#bookC').innerHTML = '<style>' + BKCSS + '</style>' + bookHtml(t, n); bookLoad(++bkRun); };
+  // Los países de la portada necesitan los datos de países: si aún no estaban, se vuelve a pintar al llegar
+  if (!GEO) geoLoad().then(() => { if (!b.hidden && T === t) fill(); }).catch(() => {});
+  fill(); b.hidden = false; b.scrollTop = 0; $('#bkX').focus();
+  // El botón «atrás» del móvil cierra el libro en vez de salir de la app
+  if (!history.state?.book) try { history.pushState({ book: 1 }, ''); } catch {} }
+function hideBook() { bkRun++; $('#book').hidden = true; $('#bookC').innerHTML = ''; }
+function closeBook() { if (history.state?.book) history.back(); else hideBook(); }
+addEventListener('popstate', () => { if (!$('#book').hidden && !history.state?.book) hideBook(); });
+async function bookSave() {
+  const t = T, st = $('#bkS'); st.textContent = 'Preparando…'; if (!await bookLoad(++bkRun)) return;
+  saveFile(fname(t.name) + ' - libro del viaje.html', '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(t.name) + '</title><style>body{margin:0;background:#fff}</style></head><body><div class="bk">' + $('#bookC').innerHTML + '</div></body></html>', 'text/html');
+  st.textContent = 'Descargado. Ábrelo con el navegador; para imprimirlo, desde su menú.'; }
+
+/* ---------- cerrar el viaje ---------- */
+// Al volver: se descargan los originales en un zip y en la nube cada foto se queda en tamaño «recuerdo» (1200 px), que se ve
+// bien en el móvil, en el ordenador y en el libro, y ocupa más o menos la mitad. El resto del viaje (itinerario, lista, diario…)
+// no cambia. Las fotos cerradas llevan arch: 2 (las archivadas con versiones antiguas, arch: 1, solo tienen la miniatura).
+const keepsOrig = p => !p.arch;
+function closeForm() {
+  const t = T, ph = t.photos.filter(keepsOrig), r = range(t), b = ph.reduce((a, p) => a + (num(p.fz) || FULL_EST), 0); if (!ph.length) return;
+  dF.innerHTML = '<h2>Cerrar el viaje</h2><p style="margin-top:0">«' + esc(t.name) + '» se queda en la app tal cual: itinerario, mapa, lista, diario y libro. Solo cambian las fotos: las ' + ph.length + ' se guardan en <b>tamaño recuerdo</b> (bien para verlas en el móvil, el ordenador o el libro) y <b>los originales se quitan ' + (t.where === 'cloud' ? 'de la nube' : 'de este móvil') + '</b>. Se liberan más o menos ' + mb(b * .55) + '.</p>' +
+    (r && today() <= r[1] ? '<div class="note"><span><b>El viaje aún no ha terminado.</b> Lo normal es cerrarlo al volver, cuando ya estén todas las fotos.</span></div>' : '') +
+    '<ol class="steps"><li><b>Descarga los originales</b> y guarda el zip en un sitio seguro (el ordenador, Google Drive…).<div class="row" style="margin-top:6px"><button type="button" class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar fotos (.zip)</button></div><p class="small" id="arNote" style="margin:4px 0 0"></p></li>' +
+    '<li><label class="tog"><input type="checkbox" id="arOk"> Ya tengo el zip guardado</label></li><li>Las fotos de la nube pasan a tamaño recuerdo. <b>No se puede deshacer.</b></li></ol><p class="small" id="clSt" aria-live="polite"></p>' +
+    '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit" id="arGo" disabled>Cerrar el viaje</button><button class="btn" type="button" id="arX">Cancelar</button></div>';
+  let busy = false;
+  $('#arOk').onchange = e => { $('#arGo').disabled = !e.target.checked; };
+  $('#arX').onclick = () => { if (!busy) dlg.close(); };
+  dlg.oncancel = e => { if (busy) e.preventDefault(); };
+  dF.onsubmit = async e => { e.preventDefault(); if (!$('#arOk').checked || busy) return;
+    if (t.where === 'cloud' && !navigator.onLine) return toast('Hace falta conexión para cerrar el viaje');
+    busy = true; $('#arGo').disabled = $('#arX').disabled = $('#arOk').disabled = true;
+    let ok = 0, bad = 0, freed = 0; const el = $('#clSt');
+    for (const p of ph) { el.innerHTML = '<span class="spin"></span> Reduciendo foto ' + (ok + bad + 1) + ' de ' + ph.length + '…';
+      try { const src = fullCache.get(p.id) || imgSrc((await ST().getFull(t.id, p.id))?.data); if (!src) throw new Error('sin original');
+        const im = await shrink(await dataToBlob(src), 1200, .7), s2 = await toData(im.blob);
+        if (s2.length < src.length) { await Promise.race([ST().set(P('full', p.id), { data: s2 }), new Promise((_, ko) => setTimeout(() => ko(new Error('sin respuesta')), 30000))]); fullCache.set(p.id, s2); bkCache.delete(p.id); freed += src.length - s2.length; put('photos', { ...(t.photos.find(x => x.id === p.id) || p), arch: 2, fz: s2.length, w: im.w, h: im.h }); }
+        else put('photos', { ...(t.photos.find(x => x.id === p.id) || p), arch: 2, fz: src.length });
+        ok++; } catch (err) { console.warn(err); bad++; } }
+    busy = false; dlg.oncancel = null; dlg.close();
+    if (ok) { t.closed = today(); if (T === t) saveMeta(); listUp(t.id, { closed: t.closed }); }
+    toast(ok ? 'Viaje cerrado: ' + ok + (ok === 1 ? ' foto en tamaño recuerdo' : ' fotos en tamaño recuerdo') + ', unos ' + mb(freed) + ' liberados' + (bad ? '. ' + bad + ' no se pudieron reducir: vuelve a intentarlo' : '') : 'No se pudo reducir ninguna foto: revisa la conexión');
+    spaceCheck(); };
+  dlg.showModal(); }
+
 /* ---------- navigation & render ---------- */
 function setHash() {
   if (!T || ui.pendDay) return;
@@ -1350,13 +1669,13 @@ function readHash() {
   return { id: m[1], pg: m[2] || '' }; }
 function applyPage(pg) {
   if (!pg) return;
-  if (['lista', 'album', 'viaje'].includes(pg)) { ui.view = pg; return; }
+  if (['lista', 'info', 'album', 'viaje'].includes(pg)) { ui.view = pg; return; }
   ui.view = 'itinerario';
   if (pg === 'resumen') ui.day = null;
   else if (pg === 'sin-fecha') ui.day = 'none';
   else { const n = /^dia-(\d+)$/.exec(pg); if (n && T) { const r = T.got.stops && range(T); if (r) ui.day = addD(r[0], +n[1] - 1); else ui.pendDay = +n[1]; ui.dayPicked = true; } } }
 function go(v, push = true) {
-  if (!['itinerario', 'lista', 'album', 'viaje'].includes(v)) v = 'itinerario'; ui.view = v;
+  if (!['itinerario', 'lista', 'info', 'album', 'viaje'].includes(v)) v = 'itinerario'; ui.view = v;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   if (push) setHash();
@@ -1376,9 +1695,10 @@ function render() {
     drawMap(key !== lastFitKey); lastFitKey = key; }
   else if (ui.view === 'lista') renderLista();
   else if (ui.view === 'album') renderAlbum();
+  else if (ui.view === 'info') { if (!document.activeElement?.closest?.('#v-info .fxc')) renderInfo(); }
   else { renderShare(); renderDl(); if (!document.activeElement?.closest?.('#setF')) renderSettings(); renderTrips(); renderInstall(); renderSpace(); renderAbout(); }
   if (lbList.length && $('#lb').open) { const cur = lbList[lbI]; const nw = T.photos.find(p => p.id === cur?.id); if (nw) lbList[lbI] = nw; }
-  spaceCheck(); setHash(); }
+  spaceCheck(); recMaybe(); setHash(); }
 // Con la app abierta, la «hora de salir» se actualiza sola cada medio minuto (solo la lista, sin mover el mapa)
 let lvKey = '';
 setInterval(() => { if (!T || document.hidden || ui.view !== 'itinerario') return; const li = leaveInfo(T), k = (nextStop(T)?.id || '') + '|' + (li ? li.left : '');
@@ -1405,7 +1725,12 @@ document.body.addEventListener('click', e => {
     toast((nd ? 'Completado: ' : 'Pendiente otra vez: ') + x.text, () => { undo = true; put('todos', { ...x }); }); return; }
   const tde = e.target.closest('[data-tdedit]'); if (tde) return todoForm(tde.dataset.tdedit);
   const tds = e.target.closest('[data-tdsug]'); if (tds) { const [k, ...s] = tds.dataset.tdsug.split('|'); addTodo(s.join('|'), k); return; }
-  if (e.target.closest('#arch')) return archiveForm();
+  if (e.target.closest('#arch,#closeGo')) return closeForm();
+  const tdr = e.target.closest('[data-tdrec]'); if (tdr) { const x = T.todos.find(y => y.id === tdr.dataset.tdrec); if (x) recDrop(x); return; }
+  if (e.target.closest('#recBack')) { T.recOff = []; saveMeta(); recRun(T, true); return; }
+  if (e.target.closest('#infEd')) return infoForm();
+  const dyw = e.target.closest('[data-dyw]'); if (dyw) return diaryForm(dyw.dataset.dyw);
+  if (e.target.closest('[data-book]')) return openBook();
   if (e.target.closest('#geoGo')) return locateAll();
   const im = e.target.closest('[data-imp]'); if (im) { if (im.dataset.imp === 'x') { ui.imp = null; $('#prev').innerHTML = ''; } else applyImport(im.dataset.imp); return; }
   const st = e.target.closest('.stop'); if (st && !e.target.closest('a,button')) return select(st.dataset.id);
@@ -1425,7 +1750,7 @@ document.body.addEventListener('click', e => {
     stores[x.where]?.deleteTrip(id).catch(err => { console.warn(err); toast('No se pudo borrar del todo'); }); docCacheDrop(id);
     if (T?.id === id) { unwatch?.(); T = null; bootTrip(); } else renderTrips();
     toast(x.where === 'cloud' ? 'Viaje borrado para todos' : 'Viaje borrado'); } });
-document.body.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const st = e.target.closest?.('.stop,.dcard'); if (st && e.target === st) { e.preventDefault(); st.click(); } });
+document.body.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#book').hidden) return closeBook(); if (e.key !== 'Enter') return; const st = e.target.closest?.('.stop,.dcard'); if (st && e.target === st) { e.preventDefault(); st.click(); } });
 document.addEventListener('change', e => {
   const up = e.target.closest?.('[data-upday]');
   if (up) { const f = [...(up.files || [])]; const v = up.dataset.upday === 'sel' ? ($('#upDay')?.value || 'auto') : up.dataset.upday; if (f?.length) uploadPhotos(f, v === 'auto' ? '' : v); up.value = ''; return; }
@@ -1434,6 +1759,11 @@ document.addEventListener('change', e => {
   if (e.target.id === 'lbC') { const p = lbList[lbI]; if (p) { const n = { ...p, caption: e.target.value.trim().slice(0, 200) }; lbList[lbI] = n; put('photos', n); } return; }
   if (e.target.id === 'lbDay') { const p = lbList[lbI]; if (p) { const n = { ...p, date: e.target.value }; lbList[lbI] = n; put('photos', n); toast(n.date ? 'Foto movida al ' + longD(n.date) : 'Foto sin día'); } return; }
   if (e.target.id === 'file') { const f = e.target.files[0]; if (f) readFile(f); e.target.value = ''; } });
+// Conversor de moneda de la pestaña Info: al escribir en un lado se calcula el otro
+document.addEventListener('input', e => { const i = e.target.closest?.('[data-fx]'); if (!i) return; const r = FX?.rates?.[i.dataset.fx], v = num(i.value); if (!r || v == null) return;
+  const o = i.parentNode.querySelector('[data-fxs="' + (i.dataset.fxs === 'l' ? 'e' : 'l') + '"]'); if (o) o.value = n2(i.dataset.fxs === 'l' ? v / r : v * r); });
+$('#bkX').onclick = closeBook; $('#bkP').onclick = () => window.print(); $('#bkD').onclick = () => bookSave();
+$('#bkN').onchange = () => { if (!$('#book').hidden) openBook(); };
 document.addEventListener('submit', e => {
   if (e.target.id === 'tdF') { e.preventDefault(); const v = $('#tdI').value.trim(); if (!v) return; ui.tdPh = $('#tdP').value; ui.tdFocus = true; $('#tdI').value = ''; addTodo(v, ui.tdPh); return; }
   if (e.target.id === 'joinF') { e.preventDefault(); const v = $('#joinI').value.trim(), m = /#\/([A-Za-z0-9]{20,40})/.exec(v) || /^([A-Za-z0-9]{20,40})$/.exec(v);

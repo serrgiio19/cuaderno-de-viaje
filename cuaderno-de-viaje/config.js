@@ -16,4 +16,4 @@ export const firebaseConfig = null;
 
 // Dirección pública del código de la app (GitHub). Sale en Viaje → Acerca de la app: Transitous (los horarios del
 // transporte público) pide que la app sea de código abierto y tenga un contacto. Déjala vacía ('') si aún no está.
-export const codeUrl = '';
+export const codeUrl = 'https://github.com/serrgiio19/cuaderno-de-viaje';

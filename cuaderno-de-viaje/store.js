@@ -1,10 +1,11 @@
 // Almacenamiento: "local" (IndexedDB, solo este dispositivo) y "cloud" (Firebase Firestore, compartido).
 // Las dos exponen la misma interfaz:
-//   watchTrip(id, {meta, stops, todos, photos, status, error}) -> unsubscribe
+//   watchTrip(id, {meta, stops, todos, photos, diary, status, error}) -> unsubscribe
 //   set(path, data), del(path), setMany([[path,data]]), getFull(tripId, photoId), getMeta(tripId), deleteTrip(id)
 
 // «exps» (gastos de versiones anteriores) ya no se lee, pero se borra al borrar un viaje.
-const KINDS = ['stops', 'todos', 'photos'];
+// «diary» (el diario de cada día) llegó en la v20 y necesita las reglas de Firebase de esa versión.
+const KINDS = ['stops', 'todos', 'photos', 'diary'];
 
 /* ---------- local (IndexedDB) ---------- */
 function idb() {
@@ -115,7 +116,8 @@ export async function cloudStore(config) {
     },
     // Con caché persistente las escrituras se aplican al momento en local y se envían cuando hay conexión:
     // no hace falta esperar a que el servidor confirme.
-    set: (p, d) => F.setDoc(ref(p), JSON.parse(JSON.stringify(d))),
+    // La ficha del viaje (trips/{id}) se escribe con merge: una versión antigua de la app que no conoce un campo nuevo no lo borra.
+    set: (p, d) => p.split('/').length === 2 ? F.setDoc(ref(p), JSON.parse(JSON.stringify(d)), { merge: true }) : F.setDoc(ref(p), JSON.parse(JSON.stringify(d))),
     del: p => F.deleteDoc(ref(p)),
     async setMany(list, onProgress) {
       // Las fotos grandes van una a una: un lote no puede pasar de 10 MB.

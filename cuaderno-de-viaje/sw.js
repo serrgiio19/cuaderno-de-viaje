@@ -1,11 +1,11 @@
 // Cuaderno de viaje: funcionamiento sin conexión
 // Al activar una versión nueva solo se borran las copias viejas de la app: las teselas y los billetes guardados se conservan.
-const SHELL = 'cdv-shell-v21', TILES = 'cdv-tiles-v1', MAX_TILES = 1500;
+const SHELL = 'cdv-shell-v22', TILES = 'cdv-tiles-v1', MAX_TILES = 1500;
 // La página se guarda como './' (no 'index.html'): algunos alojamientos, como Vercel, redirigen /index.html a /,
 // y una respuesta redirigida no sirve para abrir la app (el navegador da error al usarla).
 const FILES = ['./', 'app.js', 'store.js', 'config.js', 'manifest.webmanifest', 'icons/favicon-48.png', 'icons/icon-192.png',
   'lib/leaflet.js', 'lib/leaflet.css', 'lib/xlsx.full.min.js', 'lib/jszip.min.js', 'lib/firebase-app.js', 'lib/firebase-firestore.js',
-  'paises.js', 'lib/country-coder.js'];
+  'paises.js', 'lib/country-coder.js', 'lib/pdf.js', 'lib/pdf.worker.js'];
 
 // Copia limpia de una respuesta que llegó tras una redirección (si no, el navegador la rechaza al abrir la página)
 const clean = async res => res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res;

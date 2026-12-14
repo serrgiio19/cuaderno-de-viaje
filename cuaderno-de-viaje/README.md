@@ -11,7 +11,7 @@ Una app web para el móvil (se instala como una app) para la logística del viaj
   - **Hora de salir**: hoy, en la siguiente parada pone a qué hora salir para llegar a tiempo (su hora menos el trayecto desde la parada anterior, y el margen de un vuelo, tren o bus). Se pone en ámbar 15 min antes y en rojo si ya vais tarde. Solo con la app abierta: sin servidor no se pueden mandar avisos al móvil.
   - El mapa resalta el tramo que estáis haciendo; las paradas anteriores y siguientes se ven más suaves.
   - **Trayectos**: entre dos paradas seguidas, cuánto se tarda a pie, en transporte público o en coche (toca el trayecto para ver las tres opciones y elegir una) y la ruta por calles en el mapa. El transporte público sale con horarios reales de [Transitous](https://transitous.org) (a qué hora sale, qué líneas y transbordos, y el recorrido en el mapa), para llegar a la hora de la parada siguiente; si el día ya pasó o aún no hay horarios publicados, se usa el de un día normal de la misma semana. Donde Transitous no tiene datos o sin conexión, una estimación marcada «≈ aprox.». El enlace «Horarios y líneas en Google Maps» sigue ahí. Por defecto: a pie hasta 2 km; en coche desde una parada de tipo «coche» (recogida) hasta la siguiente (devolución); si no, transporte público. Avisa en ámbar si vais justos (menos de 20 min en una parada) y en rojo si no da tiempo; antes de un vuelo cuenta 2 h de margen y antes de un tren o bus, 10 min. Sin conexión se usa una estimación, marcada «aprox.».
-  - **Billetes y reservas**: en cada parada se pueden adjuntar PDF o fotos (tarjetas de embarque, entradas…). Los ve todo el grupo y quedan guardados en el móvil para abrirlos sin conexión.
+  - **Billetes y reservas**: en cada parada se pueden adjuntar PDF o fotos (tarjetas de embarque, entradas…). Los ve todo el grupo y quedan guardados en el móvil para abrirlos sin conexión. Los PDF se ven dentro de la app (con zoom para leer o escanear un código QR); también se pueden abrir en otra app del móvil o descargar.
   - **Diario**: en cada día, cada viajero escribe lo que quiere recordar. Lo ven todos y sale en el libro del viaje.
 - **Lista**: lo que hay que hacer o llevar, separado en «Antes de salir» y «Durante el viaje». Todo el grupo la ve y la marca; cada cosa puede ser para alguien en concreto. Trae ideas para añadir con un toque. **Recomendaciones**: antes del viaje, la app añade sola lo que suele hacer falta según los países y el tiempo que hizo esas fechas el año anterior (adaptador de enchufe, moneda, ETA o ESTA, tarjeta sanitaria o seguro, roaming, permiso internacional de conducir, ropa de abrigo, paraguas…). Salen marcadas «Recomendado» y se quitan con ×; la que se quita no vuelve a salir en ese viaje. Al marcar una cosa sale el tic verde y pasa a «Completado», también separado en antes y durante; desde ahí se puede volver a dejar pendiente.
 - **Info**: una ficha por país del viaje (sale de dónde están las paradas): diferencia horaria con España, moneda con el cambio del día y un conversor, enchufes y voltaje (y si hace falta adaptador), emergencias, prefijo, idioma, lado por el que se conduce, el tiempo de esas fechas el año anterior, y qué piden para entrar con pasaporte español, sanidad y roaming. Debajo, «Datos importantes» que rellena el grupo (seguro, contacto de emergencia, embajada, otros). Todo se ve también sin conexión.
@@ -101,7 +101,7 @@ Si cambias `config.js` más tarde, vuelve a subir la carpeta.
 | `firestore.rules` | Reglas de seguridad para pegar en Firebase |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Instalación y funcionamiento sin conexión |
 | `paises.js` | Datos de cada país para la pestaña Info y las recomendaciones (generado a partir de las fuentes de abajo) |
-| `lib/` | Librerías incluidas: Leaflet, SheetJS, JSZip, Firebase y country-coder |
+| `lib/` | Librerías incluidas: Leaflet, SheetJS, JSZip, Firebase, country-coder y PDF.js |
 
 ## Probarla en el ordenador
 
@@ -128,6 +128,7 @@ Después abre <http://localhost:8000>.
   - Los requisitos de entrada para pasaporte español son orientativos y enlazan a las recomendaciones de viaje del Ministerio de Asuntos Exteriores.
 - Cambio de moneda: [Rates By Exchange Rate API](https://www.exchangerate-api.com) (acceso abierto, con atribución).
 - Tiempo: [Weather data by Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
+- Visor de PDF: [PDF.js](https://mozilla.github.io/pdf.js/) de Mozilla (Apache 2.0), incluido en `lib/` (`pdf.js` y `pdf.worker.js`) para que funcione sin conexión.
 - En `config.js`, `codeUrl` es la dirección pública del código: sale en Viaje → Acerca de la app como contacto.
 - Las licencias de lo anterior van en `lib/LICENCIAS.txt`.
 - Código bajo licencia MIT (archivo `LICENSE`).

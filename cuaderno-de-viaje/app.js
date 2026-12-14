@@ -1084,23 +1084,68 @@ function prefetchDocs() { clearTimeout(pfT); pfT = setTimeout(async () => {
 addEventListener('online', () => prefetchDocs());
 const docBtns = s => (s.docs || []).map((d, i) => '<button type="button" class="dchip" data-doc="' + esc(s.id) + '|' + i + '"><svg><use href="#i-doc"/></svg><span>' + esc(d.name) + '</span></button>').join('');
 let dv = { list: [], i: 0, url: '' };
+// Los PDF se ven dentro de la app con PDF.js (va en lib/, así que funciona también sin conexión).
+// Si no se puede, se usa el visor del navegador o «Abrir en otra app» (el menú de compartir del móvil).
+let pdfLib = null;
+const pdfjs = () => pdfLib ||= import('./lib/pdf.js').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('./lib/pdf.worker.js', import.meta.url).href; return m; }).catch(e => { pdfLib = null; throw e; });
+const ZOOMS = [1, 1.5, 2, 3];
+function pdfClean() { const v = dv.pv; dv.pv = null; if (!v) return; v.obs?.disconnect(); for (const t of v.tasks.values()) try { t.cancel(); } catch {} v.doc?.destroy?.().catch?.(() => {}); }
+async function pdfShow(B, b, d) {
+  const m = await pdfjs(), data = new Uint8Array(await b.arrayBuffer());
+  const doc = await m.getDocument({ data, isEvalSupported: false, enableXfa: false }).promise;
+  if (dv.list[dv.i] !== d || !$('#docv').open) { doc.destroy(); return false; }
+  const n = Math.min(doc.numPages, 80), pages = [];
+  for (let i = 1; i <= n; i++) pages.push(await doc.getPage(i));
+  if (dv.list[dv.i] !== d || !$('#docv').open || dv.late === d) { doc.destroy(); return false; }
+  pdfClean(); const v = dv.pv = { doc, pages, z: 0, tasks: new Map(), obs: null };
+  B.innerHTML = '<div class="pdfv" id="pdfv">' + pages.map((p, i) => { const w = p.getViewport({ scale: 1 }); return '<div class="pg" data-pg="' + i + '" style="aspect-ratio:' + w.width.toFixed(1) + '/' + w.height.toFixed(1) + '"><canvas></canvas></div>'; }).join('') +
+    (doc.numPages > n ? '<p class="dvm">Se muestran las ' + n + ' primeras páginas de ' + doc.numPages + '. Para ver el resto, «Abrir en otra app».</p>' : '') + '</div>';
+  const box = $('#pdfv');
+  v.obs = new IntersectionObserver(es => { for (const e of es) { const el = e.target; if (e.isIntersecting) pdfPage(v, el); else if (el.dataset.z) { v.tasks.get(el)?.cancel(); const c = el.firstChild; c.width = c.height = 0; delete el.dataset.z; } } }, { root: box, rootMargin: '600px 0px' });
+  pdfZoom(0); box.querySelectorAll('.pg').forEach(el => v.obs.observe(el));
+  return true; }
+// Cada página se dibuja a la resolución de la pantalla (nítida para leer o escanear un código QR), solo mientras está a la vista
+function pdfPage(v, el) {
+  if (dv.pv !== v || +el.dataset.z === v.z) return;
+  const p = v.pages[+el.dataset.pg], c = el.firstChild, w1 = p.getViewport({ scale: 1 }), cssW = el.getBoundingClientRect().width || 300;
+  let sc = cssW * Math.min(3, devicePixelRatio || 1) / w1.width; const px = w1.width * w1.height * sc * sc; if (px > 16e6) sc *= Math.sqrt(16e6 / px);
+  const vp = p.getViewport({ scale: sc }); v.tasks.get(el)?.cancel();
+  const z = v.z, cv = document.createElement('canvas'); cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+  const t = p.render({ canvas: cv, viewport: vp }); v.tasks.set(el, t); el.dataset.z = z;
+  t.promise.then(() => { if (dv.pv === v && v.tasks.get(el) === t) { el.replaceChildren(cv); v.tasks.delete(el); } })
+    .catch(e => { if (e?.name !== 'RenderingCancelledException') { console.warn(e); delete el.dataset.z; } }); }
+function pdfZoom(step) {
+  const v = dv.pv, box = $('#pdfv'); if (!v || !box) return;
+  const i = Math.max(0, Math.min(ZOOMS.length - 1, (v.zi || 0) + step)); v.zi = i; v.z = ZOOMS[i];
+  const fy = box.scrollHeight ? (box.scrollTop + box.clientHeight / 2) / box.scrollHeight : 0, fx = box.scrollWidth ? (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth : 0;
+  const base = Math.min(box.clientWidth - 24, 900);
+  box.querySelectorAll('.pg').forEach(el => { el.style.width = Math.round(base * v.z) + 'px'; });
+  if (step) { box.scrollTop = fy * box.scrollHeight - box.clientHeight / 2; box.scrollLeft = fx * box.scrollWidth - box.clientWidth / 2; }
+  box.querySelectorAll('.pg').forEach(el => { const r = el.getBoundingClientRect(), br = box.getBoundingClientRect(); if (r.bottom > br.top - 600 && r.top < br.bottom + 600) pdfPage(v, el); });
+  const zl = $('#dvZl'); if (zl) zl.textContent = Math.round(v.z * 100) + ' %';
+  const a = $('[data-dvz="-1"]'), b2 = $('[data-dvz="1"]'); if (a) a.disabled = i === 0; if (b2) b2.disabled = i === ZOOMS.length - 1; }
 async function openDoc(list, i) {
   const d = list[i], t = T, dl = $('#docv'); if (!d) return;
   dv.list = list; dv.i = i; if (!dl.open) dl.showModal();
   $('#dvN').textContent = d.name + (list.length > 1 ? ' · ' + (i + 1) + ' de ' + list.length : '');
   $('#dvP').hidden = $('#dvNx').hidden = list.length < 2;
-  const B = $('#dvB'); B.innerHTML = '<p class="dvm"><span class="spin"></span> Abriendo…</p>'; $('#dvA').innerHTML = '';
+  const B = $('#dvB'); pdfClean(); dv.late = null; B.innerHTML = '<p class="dvm"><span class="spin"></span> Abriendo…</p>'; $('#dvA').innerHTML = '';
   if (dv.url) { URL.revokeObjectURL(dv.url); dv.url = ''; }
   let b; try { b = await docBlob(t, d); } catch (e) { console.warn(e); if (dv.list[dv.i] === d) B.innerHTML = '<p class="dvm">' + (navigator.onLine ? 'No se pudo abrir el documento. Si se acaba de subir desde otro móvil, espera a que termine de sincronizar.' : 'Este documento aún no se ha guardado en este móvil. Abre el viaje una vez con conexión y después estará disponible sin ella.') + '</p>'; return; }
   if (dv.list[dv.i] !== d || !dl.open) return;
-  dv.url = URL.createObjectURL(b); const pdf = d.type === 'application/pdf', u = esc(dv.url), pv = pdf && navigator.pdfViewerEnabled;
-  // «Abrir con…» usa el menú de compartir del móvil: abre el PDF en su visor (o en Archivos, Drive…) también sin conexión
+  dv.url = URL.createObjectURL(b); const pdf = d.type === 'application/pdf', u = esc(dv.url);
+  // «Abrir en otra app» usa el menú de compartir del móvil: abre el PDF en su visor (Archivos, Drive, Libros…), también sin conexión
   dv.file = new File([b], fname(d.name) + (pdf ? '.pdf' : '.jpg'), { type: d.type }); let sh = false; try { sh = !!navigator.canShare?.({ files: [dv.file] }); } catch {}
-  B.innerHTML = pdf ? (pv ? '<iframe title="' + esc(d.name) + '" src="' + u + '"></iframe>' : '<div class="dvm"><svg class="dvic"><use href="#i-doc"/></svg><p><b>' + esc(d.name) + '.pdf</b><br>' + kb(d.size) + '</p>' +
-      (sh ? '<button class="btn pri" data-dvs>Abrir con otra app</button>' : '<a class="btn pri" target="_blank" rel="noopener" href="' + u + '">Abrir PDF</a>') + '</div>')
-    : '<div class="dvi"><img alt="' + esc(d.name) + '" src="' + u + '"></div>';
-  $('#dvA').innerHTML = (pv ? '<a class="btn sm" target="_blank" rel="noopener" href="' + u + '">Abrir aparte</a>' : '') + (sh && (pv || !pdf) ? '<button class="btn sm" data-dvs>Abrir con…</button>' : '') +
-    '<button class="btn sm" id="dvD"><svg><use href="#i-down"/></svg>Descargar</button><span class="small">' + esc([d.by ? 'Subido por ' + d.by : '', kb(d.size)].filter(Boolean).join(' · ')) + '</span>'; }
+  let inApp = !pdf;
+  if (pdf) { try { inApp = await Promise.race([pdfShow(B, b, d), new Promise((_, no) => setTimeout(() => { dv.late = d; no(new Error('lento')); }, 15000))]); if (dv.list[dv.i] !== d || !dl.open) return; } catch (e) { console.warn('pdf', e); inApp = false; } }
+  if (dv.list[dv.i] !== d || !dl.open) return;
+  if (!pdf) B.innerHTML = '<div class="dvi"><img alt="' + esc(d.name) + '" src="' + u + '"></div>';
+  else if (!inApp) { const pv = navigator.pdfViewerEnabled; B.innerHTML = pv ? '<iframe title="' + esc(d.name) + '" src="' + u + '"></iframe>' : '<div class="dvm"><svg class="dvic"><use href="#i-doc"/></svg><p><b>' + esc(d.name) + '.pdf</b><br>' + kb(d.size) + '</p>' +
+      (sh ? '<button class="btn pri" data-dvs>Abrir en otra app</button>' : '<a class="btn pri" target="_blank" rel="noopener" href="' + u + '">Abrir PDF</a>') + '</div>'; }
+  $('#dvA').innerHTML = (pdf && inApp ? '<span class="dvz"><button class="btn sm" data-dvz="-1" aria-label="Alejar">−</button><span id="dvZl">100 %</span><button class="btn sm" data-dvz="1" aria-label="Acercar">+</button></span>' : '') +
+    (sh ? '<button class="btn sm" data-dvs>Abrir en otra app</button>' : pdf ? '<a class="btn sm" target="_blank" rel="noopener" href="' + u + '">Abrir aparte</a>' : '') +
+    '<button class="btn sm" id="dvD"><svg><use href="#i-down"/></svg>Descargar</button><span class="small">' + esc(['Guardado en la app' + (t.where === 'cloud' ? ', también sin conexión' : ''), d.by ? 'subido por ' + d.by : '', kb(d.size)].filter(Boolean).join(' · ')) + '</span>';
+  if (pdf && inApp) pdfZoom(0); }
 async function dvShare() { try { await navigator.share({ files: [dv.file], title: dv.list[dv.i]?.name }); } catch (e) { if (e?.name !== 'AbortError') toast('No se pudo abrir con otra app; prueba «Descargar»'); } }
 
 /* ---------- forms ---------- */
@@ -1254,7 +1299,7 @@ function renderSettings() {
     '<div class="row"><button class="btn pri" type="submit">Guardar ajustes</button></div></form>'; }
 function renderAbout() { const el = $('#aboutCard'); if (!el) return;
   el.innerHTML = '<h2>Acerca de la app</h2><p class="small" style="margin-top:0">Mapa y búsqueda de lugares: © <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">colaboradores de OpenStreetMap</a>. Rutas a pie y en coche: <a target="_blank" rel="noopener" href="https://routing.openstreetmap.de/about.html">FOSSGIS (OSRM)</a>. Horarios del transporte público: <a target="_blank" rel="noopener" href="https://transitous.org/sources/">Transitous</a>, un servicio de voluntarios (se le puede ayudar con un <a target="_blank" rel="noopener" href="https://transitous.org/donate/">donativo</a>).</p>' +
-    '<p class="small">Datos de los países (pestaña Info): fronteras de <a target="_blank" rel="noopener" href="https://github.com/rapideditor/country-coder">country-coder</a>; moneda, prefijo e idioma de <a target="_blank" rel="noopener" href="https://github.com/annexare/Countries">countries-list</a>; enchufes y voltaje: «Data provided and maintained by <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a>» (CC BY 4.0); emergencias de <a target="_blank" rel="noopener" href="https://github.com/fernando-195/emergency-and-helplines-api">emergency-and-helplines-api</a>, revisadas a mano; zonas horarias de la base de datos IANA. Cambio de moneda: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0).</p>' +
+    '<p class="small">Datos de los países (pestaña Info): fronteras de <a target="_blank" rel="noopener" href="https://github.com/rapideditor/country-coder">country-coder</a>; moneda, prefijo e idioma de <a target="_blank" rel="noopener" href="https://github.com/annexare/Countries">countries-list</a>; enchufes y voltaje: «Data provided and maintained by <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a>» (CC BY 4.0); emergencias de <a target="_blank" rel="noopener" href="https://github.com/fernando-195/emergency-and-helplines-api">emergency-and-helplines-api</a>, revisadas a mano; zonas horarias de la base de datos IANA. Cambio de moneda: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0). Visor de PDF: <a target="_blank" rel="noopener" href="https://mozilla.github.io/pdf.js/">PDF.js</a> de Mozilla (Apache 2.0).</p>' +
     (codeUrl ? '<p class="small">Código abierto de la app y contacto: <a target="_blank" rel="noopener" href="' + esc(codeUrl) + '">' + esc(codeUrl.replace(/^https:\/\//, '')) + '</a></p>' : ''); }
 function renderTrips() {
   $('#trips').innerHTML = LIST.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).map(x => '<div class="trip' + (T && x.id === T.id ? ' cur' : '') + '"><div><b>' + esc(x.name || 'Viaje') + '</b><p>' + (x.where === 'cloud' ? 'Compartido' + (x.bytes != null ? ' · ' + mb(x.bytes) : '') : 'Solo en este móvil') + (x.closed ? ' · Recuerdo' : '') + '</p></div>' +
@@ -1788,10 +1833,10 @@ $('#lbI').addEventListener('click', e => {
   const p = lbList[lbI]; drop('photos', p.id); ST().del(P('full', p.id)).catch(() => {}); $('#lb').close(); toast('Foto borrada'); });
 const dvGo = k => { const n = dv.list.length; if (n > 1) openDoc(dv.list, (dv.i + k + n) % n); };
 $('#dvP').onclick = () => dvGo(-1); $('#dvNx').onclick = () => dvGo(1); $('#dvX').onclick = () => $('#docv').close();
-$('#docv').addEventListener('close', () => { $('#dvB').innerHTML = ''; if (dv.url) URL.revokeObjectURL(dv.url); dv = { list: [], i: 0, url: '' }; });
+$('#docv').addEventListener('close', () => { pdfClean(); $('#dvB').innerHTML = ''; if (dv.url) URL.revokeObjectURL(dv.url); dv = { list: [], i: 0, url: '' }; });
 $('#docv').addEventListener('keydown', e => { if (e.key === 'ArrowLeft') dvGo(-1); if (e.key === 'ArrowRight') dvGo(1); });
 $('#dvB').addEventListener('click', e => { if (e.target.closest('[data-dvs]')) return dvShare(); const w = e.target.closest('.dvi'); if (w) w.classList.toggle('z'); });
-$('#dvA').addEventListener('click', async e => { if (e.target.closest('[data-dvs]')) return dvShare(); if (!e.target.closest('#dvD')) return; const d = dv.list[dv.i]; if (!d) return; try { saveFile(fname(d.name) + (d.type === 'application/pdf' ? '.pdf' : '.jpg'), await docBlob(T, d)); } catch { toast('No se pudo descargar'); } });
+$('#dvA').addEventListener('click', async e => { if (e.target.closest('[data-dvs]')) return dvShare(); const zb = e.target.closest('[data-dvz]'); if (zb) return pdfZoom(+zb.dataset.dvz); if (!e.target.closest('#dvD')) return; const d = dv.list[dv.i]; if (!d) return; try { saveFile(fname(d.name) + (d.type === 'application/pdf' ? '.pdf' : '.jpg'), await docBlob(T, d)); } catch { toast('No se pudo descargar'); } });
 $('#mFit').onclick = () => fitMap(); $('#mBig').onclick = () => toggleBig(); $('#pickX').onclick = () => finishPick(null);
 const drp = $('#drop');
 drp.addEventListener('dragover', e => { e.preventDefault(); drp.classList.add('ov'); });

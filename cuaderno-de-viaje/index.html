@@ -119,6 +119,9 @@ main{grid-area:m;overflow:hidden;position:relative}
 .tag.t{background:var(--tom);color:#fff}
 .stop{display:grid;grid-template-columns:3.6em 34px minmax(0,1fr) auto;gap:0 10px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer;position:relative}
 .stop .tm{font:600 22px/1.15 "Barlow Condensed",sans-serif;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stop .tm small{display:block;font-size:17px;font-weight:500;color:var(--ink);opacity:.7;margin-top:1px}.stop .tm small::before{content:"– "}
+.stop .tm small.est{color:var(--mut);opacity:1;font-style:italic}.stop .tm small.est::before{content:""}
+.fr2{grid-template-columns:1fr 1fr}.f small{font-weight:400;color:var(--mut)}
 .stop .rail{position:relative;display:grid;justify-items:center;align-self:stretch}
 .stop .rail::before{content:"";position:absolute;top:-10px;bottom:-11px;width:2px;background:var(--line)}
 .stop .dot{position:relative;width:30px;height:30px;border-radius:50%;background:var(--c,var(--blue));color:#fff;display:grid;place-items:center;font:700 15px "Barlow Condensed",sans-serif}

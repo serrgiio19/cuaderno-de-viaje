@@ -134,6 +134,8 @@ function parseTime(v) {
     if (/^(comida|lunch)$/.test(w)) return '14:00'; if (/tarde|afternoon/.test(w)) return '16:00'; if (/noche|night|evening|cena|dinner/.test(w)) return '20:00'; return ''; }
   const m = /(\d{1,2})\s*(?:[:.h]\s*(\d{2}))?/.exec(String(v));
   if (!m) return ''; const h = +m[1], mi = +(m[2] || 0); return h < 24 && mi < 60 ? pad(h) + ':' + pad(mi) : ''; }
+// La hora final de una franja («10:00 - 12:30», «de 10 a 12.30 h» → «12:30»)
+const rngEnd = v => { const m = typeof v === 'string' && /(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d)?\s*h?\s*(?:-|–|a)\s*(2[0-3]|[01]?\d)(?:[:.h]([0-5]\d))?(?!\d)/.exec(v); return m ? pad(+m[1]) + ':' + (m[2] || '00') : ''; };
 // Una celda que es solo una hora o una franja: «10:00», «9.30 h», «10:00 - 12:00», «Mañana», «Por la tarde», o una hora de Excel
 const TIMEISH = v => typeof v === 'number' ? v > 0 && v < 1 :
   /^\s*(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d|h)\s*(?:h|hs|horas?)?\s*(?:(?:-|–|a)\s*(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d|h)?\s*h?)?\s*$/i.test(String(v ?? '')) ||
@@ -143,9 +145,9 @@ function parseCoords(v) {
   if (!m) return null; const la = +m[1], lo = +m[2]; return Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; }
 function normStop(o, ctx) {
   let title = String(o.title ?? '').trim(); if (!title) return null;
-  let notes = String(o.notes ?? '').trim(), time = parseTime(o.time), m, tt = '';
+  let notes = String(o.notes ?? '').trim(), time = parseTime(o.time), m, tt = '', end = parseTime(o.end) || rngEnd(o.time);
   // «10:00 Museo», «10.30 - 12:00: Museo», «Tarde: paseo»: la hora sale del texto y se quita del título
-  if (m = /^(?:(2[0-3]|[01]?\d)[:.h]([0-5]\d)|(2[0-3]|1\d|0?[6-9])h(?=\s))\s*(?:h|hs)?(?:\s*(?:-|–|a)\s*(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d)?\s*h?)?(?:\s*(?:en adelante|aprox\.?|aproximadamente))?\s*[-–—:|·.,)]?\s*(?=\S)/i.exec(title)) { tt = m[1] ? pad(+m[1]) + ':' + m[2] : pad(+m[3]) + ':00'; title = title.slice(m[0].length).trim(); }
+  if (m = /^(?:(2[0-3]|[01]?\d)[:.h]([0-5]\d)|(2[0-3]|1\d|0?[6-9])h(?=\s))\s*(?:h|hs)?(?:\s*(?:-|–|a)\s*(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d)?\s*h?)?(?:\s*(?:en adelante|aprox\.?|aproximadamente))?\s*[-–—:|·.,)]?\s*(?=\S)/i.exec(title)) { tt = m[1] ? pad(+m[1]) + ':' + m[2] : pad(+m[3]) + ':00'; if (!end || !/\d/.test(String(o.time))) end = rngEnd(m[0]) || end; title = title.slice(m[0].length).trim(); }
   else if (m = /^(?:por la\s+)?(madrugada|mañana|manana|mediodía|mediodia|tarde|noche)\s*[:\-–—]\s*(?=\S)/i.exec(title)) { if (!time) time = parseTime(m[1]); title = title.slice(m[0].length).trim(); }
   const hm = !tt && /\b(2[0-3]|[01]?\d)[:.]([0-5]\d)\b/.exec(title); if (hm) tt = pad(+hm[1]) + ':' + hm[2];
   if (tt && (!time || !/\d/.test(String(o.time)))) time = tt;
@@ -157,8 +159,10 @@ function normStop(o, ctx) {
   if ((lat == null || lon == null) && o.coords) { const c = parseCoords(o.coords); if (c) [lat, lon] = c; }
   if (lat != null && (Math.abs(lat) > 90 || lon == null || Math.abs(lon) > 180)) lat = lon = null;
   const tp = o.type ? (Object.keys(TYPES).find(k => norm(o.type).startsWith(k) || norm(TYPES[k]) === norm(o.type)) || guessType(o.type + ' ' + title)) : guessType(title);
-  return { id: 's' + uid(), date: parseDate(o.date, ctx), time, title, city: String(o.city ?? '').trim(), address: String(o.address ?? '').trim(), type: tp, lat: lat ?? null, lon: lon ?? null, notes, ref: String(o.ref ?? '').trim(), done: !!o.done }; }
+  if (!time || end === time) end = '';
+  return { id: 's' + uid(), date: parseDate(o.date, ctx), time, ...(end ? { end } : {}), title, city: String(o.city ?? '').trim(), address: String(o.address ?? '').trim(), type: tp, lat: lat ?? null, lon: lon ?? null, notes, ref: String(o.ref ?? '').trim(), done: !!o.done }; }
 const FIELDS = [
+  ['end', ['horafin', 'horadefin', 'horafinal', 'fin', 'hasta', 'final', 'termina', 'horallegada', 'horadellegada', 'llegada', 'end', 'endtime', 'until', 'finish']],
   ['lat', ['lat', 'latitud', 'latitude']], ['lon', ['lon', 'lng', 'long', 'longitud', 'longitude']],
   ['coords', ['coordenadas', 'coords', 'gps', 'mapa', 'enlace', 'url', 'link', 'googlemaps', 'ubicaciongps']],
   ['date', ['fecha', 'dia', 'date', 'day', 'jornada', 'cuando']], ['time', ['hora', 'time', 'horario', 'inicio', 'hour', 'salida', 'momento', 'franja', 'momentodeldia']],
@@ -552,7 +556,7 @@ function drawMap(fit) {
     const xs = tier === 'p' || tier === 'x', tm = !small && s.time && (!xs || s.id === ui.sel) ? '<i>' + esc(s.time) + '</i>' : '';
     const cls = 'mk' + (small ? ' sm' : xs ? ' xs' : '') + (tm ? ' lb' : '') + (s.done ? ' dn' : '') + (tier === 'p' ? ' fd' : tier === 'x' ? ' up' : tier === 'f' ? ' fo' : '') + (nx && s.id === nx.id ? ' nx' : '') + (s.id === ui.sel ? ' sel' : '');
     const sz = small ? 22 : xs ? 20 : 28;
-    const m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: cls, html: '<b style="--c:' + col + '">' + label + '</b>' + tm, iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] }), title: (s.time ? s.time + ' · ' : '') + s.title, zIndexOffset: s.id === ui.sel ? 1000 : tier === 'f' ? 500 : tier === 'p' ? -500 : 0 });
+    const m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: cls, html: '<b style="--c:' + col + '">' + label + '</b>' + tm, iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2] }), title: (s.time ? spanT(s) + ' · ' : '') + s.title, zIndexOffset: s.id === ui.sel ? 1000 : tier === 'f' ? 500 : tier === 'p' ? -500 : 0 });
     m.on('click', () => { if (ui.pick) return; if (!ui.day || ui.day !== (s.date || 'none')) { ui.day = s.date || 'none'; ui.sel = s.id; render(); drawMap(true); } else select(s.id, true); });
     m.addTo(mk); markers[s.id] = m; pts.push([s.lat, s.lon]); };
   let focusLeg = null;
@@ -631,7 +635,7 @@ function drawCard() {
   const c = $('#mCard'), s = T?.stops.find(x => x.id === ui.sel);
   if (!s || ui.pick) { c.hidden = true; return; }
   const li = leaveInfo(T), lv = li && li.nx.id === s.id ? '<span class="lv ' + li.c + '">' + esc(lvText(li, true)) + '</span>' : '';
-  c.hidden = false; c.innerHTML = '<div style="min-width:0"><b>' + esc((s.time ? s.time + ' · ' : '') + s.title) + '</b><span class="small">' + esc([s.city, s.date ? shortD(s.date) : '', ...(ui.leg?.[1] === s.id ? [(L => L ? (L.mode === 'transporte' && !L.ok ? '≈ ' : '') + durT(L.s / 60) + ' ' + MODES[L.mode][0] : '')(legOf(T.stops.find(x => x.id === ui.leg[0]), s, true))] : [])].filter(Boolean).join(' · ')) + '</span>' + lv + '</div>' + (s.docs?.length ? '<button class="btn sm" data-doc="' + esc(s.id) + '|0" aria-label="Ver billetes y reservas"><svg><use href="#i-doc"/></svg>' + (s.docs.length > 1 ? s.docs.length : '') + '</button>' : '') + '<a class="btn sm pri" target="_blank" rel="noopener" href="' + esc(gmaps(s)) + '"><svg><use href="#i-nav"/></svg>Cómo llegar</a>'; }
+  c.hidden = false; c.innerHTML = '<div style="min-width:0"><b>' + esc((s.time ? spanT(s) + ' · ' : '') + s.title) + '</b><span class="small">' + esc([s.city, s.date ? shortD(s.date) : '', ...(ui.leg?.[1] === s.id ? [(L => L ? (L.mode === 'transporte' && !L.ok ? '≈ ' : '') + durT(L.s / 60) + ' ' + MODES[L.mode][0] : '')(legOf(T.stops.find(x => x.id === ui.leg[0]), s, true))] : [])].filter(Boolean).join(' · ')) + '</span>' + lv + '</div>' + (s.docs?.length ? '<button class="btn sm" data-doc="' + esc(s.id) + '|0" aria-label="Ver billetes y reservas"><svg><use href="#i-doc"/></svg>' + (s.docs.length > 1 ? s.docs.length : '') + '</button>' : '') + '<a class="btn sm pri" target="_blank" rel="noopener" href="' + esc(gmaps(s)) + '"><svg><use href="#i-nav"/></svg>Cómo llegar</a>'; }
 function select(id, fromMap) {
   ui.leg = null; ui.sel = ui.sel === id && !fromMap ? null : id;
   const s = T.stops.find(x => x.id === id);
@@ -780,11 +784,17 @@ function tpSteps(L) { const r = L.tp; if (!r) return '';
 const tpSum = L => { const r = L.tp; return !r ? distT(L.m) : r.walk ? 'mejor a pie' : (r.go != null ? 'sale ' + hhmm(r.go) : '') + (r.tr ? ' · ' + r.tr + (r.tr > 1 ? ' transbordos' : ' transbordo') : r.st.filter(x => x[0] !== 'WALK').length ? ' · directo' : ''); };
 // ¿Da tiempo? Compara el trayecto (más el margen para coger un vuelo, tren o bus) con el tiempo entre las dos horas.
 // No se avisa al salir de un vuelo, tren o bus: su hora es la de salida y no sabemos cuánto dura el viaje.
+// Si la parada anterior tiene hora de fin («Termina»), se cuenta desde esa hora. Tras un vuelo, tren o bus no se avisa:
+// su ubicación suele ser la estación de salida, así que el trayecto calculado desde ahí no vale.
 function legWarn(L) {
-  const { a, b } = L; if (b.done || a.date !== b.date || ['vuelo', 'tren', 'bus'].includes(a.type)) return null;
-  const ta = tmin(a.time), tb = tmin(b.time); if (ta == null || tb == null || tb <= ta) return null;
+  const { a, b } = L, ea = endOf(a), t0 = tmin(a.time), te = ea && tmin(ea) > t0 ? tmin(ea) : null; if (b.done || a.date !== b.date || TRANS.includes(a.type)) return null;
+  const ta = te ?? t0, tb = tmin(b.time); if (ta == null || tb == null || tb <= t0) return null;
   const buf = bufOf(b), need = L.tp?.arrB && L.tp.go != null ? tb - L.tp.go : Math.round(L.s / 60) + buf, gap = tb - ta, left = gap - need;
   const bt = buf === 120 ? ' (contando 2 h de margen en el aeropuerto)' : buf ? ' (contando 10 min de margen)' : '';
+  if (te != null) {
+    if (left < 0) return { c: 'bad', t: 'No da tiempo: «' + a.title + '» termina a las ' + ea + ', el trayecto lleva ' + durT(need) + bt + ' y llegaríais ' + durT(-left) + ' tarde.' };
+    if (left < 10) return { c: 'warn', t: 'Vais justos: al terminar «' + a.title + '» a las ' + ea + ' ' + (left > 0 ? 'solo sobran ' + durT(left) : 'no sobra ni un minuto') + bt + '.' };
+    return null; }
   if (left < 0) return { c: 'bad', t: 'No da tiempo: el trayecto lleva ' + durT(need) + bt + ' y entre las dos horas hay ' + durT(gap) + '.' };
   if (left < 20) return { c: 'warn', t: 'Vais justos: ' + (left > 0 ? 'solo ' + durT(left) : 'ni un minuto') + ' en «' + a.title + '» antes de salir' + bt + '.' };
   return null; }
@@ -806,6 +816,16 @@ function leaveInfo(t) {
   const buf = bufOf(nx), go = L.tp?.arrB && L.tp.go != null ? L.tp.go : tmin(nx.time) - Math.round(L.s / 60) - buf, left = go - nowMin();
   return { nx, from, L, buf, go, left, c: left < 0 ? 'bad' : left <= 15 ? 'warn' : '' }; }
 const hhmm = m => { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
+// Hora de fin de una parada: la escrita en «Termina» o, si no hay, una estimada (con «~»): la hora de salir hacia la
+// siguiente parada del día (su hora menos el trayecto y el margen). Tras un vuelo, tren o bus, la hora de la siguiente.
+const TRANS = ['vuelo', 'tren', 'bus'];
+const endOf = s => /^\d{2}:\d{2}$/.test(s?.end || '') && s.time && s.end !== s.time ? s.end : '';
+function endEst(s, n, L) {
+  const a = tmin(s.time), b = n && n.date === s.date ? tmin(n.time) : null; if (a == null || b == null || endOf(s)) return '';
+  const e = L && L.a === s && !TRANS.includes(s.type) ? (L.tp?.arrB && L.tp.go != null ? L.tp.go : b - Math.round(L.s / 60) - bufOf(n)) : b;
+  return e > a ? hhmm(e) : ''; }
+// «10:00–12:30» (o «10:00–~12:10» si es estimada; «+1» si acaba al día siguiente)
+const spanT = (s, est) => !s.time ? '' : endOf(s) ? s.time + '–' + s.end + (tmin(s.end) < tmin(s.time) ? ' (+1)' : '') : est ? s.time + '–~' + est : s.time;
 function lvText(li, short) {
   const { L, buf, go, left, c } = li, how = (L.mode === 'transporte' && !L.ok ? '≈ ' : '') + durT(L.s / 60) + ' ' + MODES[L.mode][0] + (buf ? ' + ' + (buf === 120 ? '2 h' : '10 min') + ' de margen' : '');
   if (c === 'bad') return 'Teníais que salir a las ' + hhmm(go) + ': llegaréis ' + (-left < 60 ? 'unos ' : '') + durT(-left) + ' tarde' + (short ? '' : ' (' + how + ')');
@@ -853,10 +873,10 @@ function renderDay() {
   let h = notes();
   h += '<div class="dhead"><button class="ib" data-dnav="-1" aria-label="Día anterior"' + (i <= 0 ? ' disabled' : '') + '><svg><use href="#i-l"/></svg></button><h2>' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' de ' + ds.length + '<small>' + esc(longD(d)) + (d === td ? ' · hoy' : '') + '</small>') + '</h2><button class="ib" data-dnav="1" aria-label="Día siguiente"' + (i < 0 || i >= ds.length - 1 ? ' disabled' : '') + '><svg><use href="#i-r"/></svg></button></div>' +
     '<p class="dsum" style="--c:' + col + '">' + esc([cities(st).join(' → '), st.length ? st.length + (st.length === 1 ? ' parada' : ' paradas') : 'Día libre', walk >= 100 ? distT(walk) + ' a pie' : ''].filter(Boolean).join(' · ')) + '</p>';
-  st.forEach((s, j) => { const isN = nx && s.id === nx.id;
+  st.forEach((s, j) => { const isN = nx && s.id === nx.id, en = endOf(s), es = endEst(s, st[j + 1], st[j + 1] && legs[st[j + 1].id]);
     if (legs[s.id]) h += legRow(legs[s.id]);
     h += '<div class="stop' + (s.done ? ' dn' : '') + (isN ? ' nx' : '') + (s.id === ui.sel ? ' sel' : '') + '" data-id="' + s.id + '" tabindex="0">' +
-      '<div class="tm">' + esc(s.time || '—') + '</div><div class="rail"><div class="dot' + (s.lat == null ? ' na' : '') + '" style="--c:' + col + '" title="' + esc(TYPES[s.type] || '') + '">' + (s.lat == null ? '?' : j + 1) + '</div></div>' +
+      '<div class="tm">' + esc(s.time || '—') + (en ? '<small>' + esc(en) + (tmin(en) < tmin(s.time) ? ' +1' : '') + '</small>' : es ? '<small class="est" title="Hora aproximada de terminar: cuando toca ir a la siguiente parada">~' + esc(es) + '</small>' : '') + '</div><div class="rail"><div class="dot' + (s.lat == null ? ' na' : '') + '" style="--c:' + col + '" title="' + esc(TYPES[s.type] || '') + '">' + (s.lat == null ? '?' : j + 1) + '</div></div>' +
       '<div>' + (isN ? '<span class="nxl">Siguiente</span>' : '') + '<h3>' + ico(s.type) + esc(s.title) + '</h3>' + (li && li.nx.id === s.id ? '<span class="lv ' + li.c + '"><svg><use href="#i-' + MODES[li.L.mode][1] + '"/></svg>' + esc(lvText(li)) + '</span>' : '') +
       '<p>' + esc([s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' <span class="tag">' + esc(s.ref) + '</span>' : '') + '</p>' + (s.notes ? '<p class="nt">' + esc(s.notes) + '</p>' : '') + (s.docs?.length ? '<div class="dchips">' + docBtns(s) + '</div>' : '') + '</div>' +
       '<div class="acts"><button class="ib' + (s.done ? ' on' : '') + '" data-done="' + s.id + '" aria-label="' + (s.done ? 'Marcar como pendiente' : 'Marcar como hecho') + '" aria-pressed="' + !!s.done + '"><svg><use href="#i-check"/></svg></button><button class="ib" data-edit="' + s.id + '" aria-label="Editar parada"><svg><use href="#i-edit"/></svg></button></div></div>'; });
@@ -1169,7 +1189,9 @@ function stopForm(id, draft) {
   const t = T, s = draft || t.stops.find(x => x.id === id) || { id: null, date: ui.day && ui.day !== 'none' ? ui.day : tripDays(t).slice(-1)[0] || today(), time: '', title: '', city: '', address: '', type: 'visita', lat: null, lon: null, notes: '', ref: '' };
   dF.innerHTML = '<h2>' + (s.id ? 'Editar parada' : 'Nueva parada') + '</h2>' +
     '<label class="f">Qué<input id="fT" required value="' + esc(s.title) + '" placeholder="Museo, vuelo, hotel…"></label>' +
-    '<div class="fr"><label class="f">Fecha<input id="fD" type="date" value="' + esc(s.date) + '"></label><label class="f">Hora<input id="fH" type="time" value="' + esc(s.time) + '"></label><label class="f">Tipo<select id="fY">' + Object.entries(TYPES).map(([k, v]) => '<option value="' + k + '"' + (s.type === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label></div>' +
+    '<div class="fr"><label class="f">Fecha<input id="fD" type="date" value="' + esc(s.date) + '"></label><label class="f">Tipo<select id="fY">' + Object.entries(TYPES).map(([k, v]) => '<option value="' + k + '"' + (s.type === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label></div>' +
+    '<div class="fr fr2"><label class="f">Empieza<input id="fH" type="time" value="' + esc(s.time) + '"></label><label class="f">Termina <small>(opcional)</small><input id="fE" type="time" value="' + esc(endOf(s) ? s.end : '') + '"></label></div>' +
+    '<p class="small" style="margin:2px 0 0" id="fEh">En un vuelo, tren o bus, «Termina» es la hora de llegada. Si la dejas vacía, la app calcula una aproximada (~) con la parada siguiente.</p>' +
     '<div class="fr"><label class="f">Ciudad<input id="fC" value="' + esc(s.city) + '"></label><label class="f">Dirección<input id="fA" value="' + esc(s.address) + '"></label></div>' +
     '<label class="f">Ubicación</label><div class="row" style="margin-top:4px"><button class="btn sm" type="button" id="fFind">Buscar por nombre</button><button class="btn sm" type="button" id="fPick"><svg><use href="#i-otro"/></svg>Tocar en el mapa</button><span class="small" id="fLoc">' + (s.lat != null ? s.lat + ', ' + s.lon : 'Sin ubicar') + '</span></div><ul class="res" id="fRes" hidden></ul>' +
     '<div class="fr"><label class="f">Latitud<input id="fLa" type="number" step="any" inputmode="decimal" value="' + (s.lat ?? '') + '"></label><label class="f">Longitud<input id="fLo" type="number" step="any" inputmode="decimal" value="' + (s.lon ?? '') + '"></label></div>' +
@@ -1190,7 +1212,7 @@ function stopForm(id, draft) {
       catch (e) { console.warn(e); toast(e.message === 'grande' ? '«' + f.name + '» pesa más de 6 MB' : e.message === 'tipo' ? '«' + f.name + '» no es un PDF ni una foto' : 'No se pudo adjuntar «' + f.name + '»'); } }
     st.textContent = added.length ? 'Pulsa Guardar para dejarlo en la parada.' : ''; };
   dlg.addEventListener('close', () => { if (saved) docsDrop(t, removed); else if (!keep) docsDrop(t, added); }, { once: true });
-  const read = () => ({ ...s, title: $('#fT').value.trim(), date: $('#fD').value, time: $('#fH').value, type: $('#fY').value, city: $('#fC').value.trim(), address: $('#fA').value.trim(), lat: num($('#fLa').value), lon: num($('#fLo').value), notes: $('#fN').value.trim(), ref: $('#fR').value.trim(), docs });
+  const read = () => ({ ...s, title: $('#fT').value.trim(), date: $('#fD').value, time: $('#fH').value, end: $('#fH').value && $('#fE').value !== $('#fH').value ? $('#fE').value : '', type: $('#fY').value, city: $('#fC').value.trim(), address: $('#fA').value.trim(), lat: num($('#fLa').value), lon: num($('#fLo').value), notes: $('#fN').value.trim(), ref: $('#fR').value.trim(), docs });
   dF.onsubmit = e => { e.preventDefault(); const v = read(); if (!v.title) return; if (v.lat == null || v.lon == null) v.lat = v.lon = null;
     if (!v.id) { v.id = 's' + uid(); v.done = false; }
     delete v._added; if (!v.docs.length) delete v.docs;
@@ -1327,7 +1349,7 @@ function showMissing(kind) {
 function bookOf(t) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Nombre', t.name], ['Viajeros', (t.people || []).join(', ')]]), 'Viaje');
-  const it = XLSX.utils.aoa_to_sheet([['Fecha', 'Hora', 'Actividad', 'Ciudad', 'Dirección', 'Tipo', 'Latitud', 'Longitud', 'Notas', 'Reserva'], ...sortStops(t.stops).map(s => [s.date, s.time, s.title, s.city, s.address, s.type, s.lat ?? '', s.lon ?? '', s.notes, s.ref])]);
+  const it = XLSX.utils.aoa_to_sheet([['Fecha', 'Hora', 'Hasta', 'Actividad', 'Ciudad', 'Dirección', 'Tipo', 'Latitud', 'Longitud', 'Notas', 'Reserva'], ...sortStops(t.stops).map(s => [s.date, s.time, endOf(s), s.title, s.city, s.address, s.type, s.lat ?? '', s.lon ?? '', s.notes, s.ref])]);
   it['!cols'] = [{ wch: 11 }, { wch: 6 }, { wch: 34 }, { wch: 14 }, { wch: 20 }, { wch: 8 }, { wch: 9 }, { wch: 9 }, { wch: 30 }, { wch: 12 }];
   XLSX.utils.book_append_sheet(wb, it, 'Itinerario');
   const td = t.todos || [];
@@ -1340,7 +1362,8 @@ function icsOf(t) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   const st = sortStops(t.stops).filter(s => s.date), Lx = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cuaderno de viaje//ES', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:' + e(t.name)];
   st.forEach((s, i) => { const a = tmin(s.time); let end = '';
-    if (a != null) { const n = st[i + 1], b = n && n.date === s.date ? tmin(n.time) : null; let m = b != null && b > a ? Math.min(Math.max(b, a + 30), a + 180) : a + 60; m = Math.min(m, 1439); end = dt(s.date, pad(Math.floor(m / 60)) + ':' + pad(m % 60)); }
+    if (a != null) { const n = st[i + 1], b = n && n.date === s.date ? tmin(n.time) : null, e = endOf(s) ? tmin(s.end) : null; let m = e != null ? (e > a ? e : e + 1440) : b != null && b > a ? Math.min(Math.max(b, a + 30), a + 180) : a + 60;
+      end = m < 1440 ? dt(s.date, pad(Math.floor(m / 60)) + ':' + pad(m % 60)) : e != null ? dt(addD(s.date, 1), hhmm(m)) : dt(s.date, '23:59'); }
     Lx.push('BEGIN:VEVENT', 'UID:' + s.id + '-' + t.id + '@cuaderno-viaje', 'DTSTAMP:' + stamp, a != null ? 'DTSTART:' + dt(s.date, s.time) : 'DTSTART;VALUE=DATE:' + dt(s.date), a != null ? 'DTEND:' + end : 'DTEND;VALUE=DATE:' + dt(addD(s.date, 1)), 'SUMMARY:' + e(s.title));
     if (s.city || s.address) Lx.push('LOCATION:' + e([s.address, s.city].filter(Boolean).join(', ')));
     const ds = [s.notes, s.ref ? 'Reserva: ' + s.ref : '', 'Mapa: ' + gmaps(s)].filter(Boolean).join('\n'); Lx.push('DESCRIPTION:' + e(ds));
@@ -1354,7 +1377,7 @@ function htmlOf(t) {
     '.s{display:grid;grid-template-columns:3.4em 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #e2e6f1}.t{font-weight:700;font-variant-numeric:tabular-nums}.m{color:#596181;font-size:14px}a{color:#2340d8}' +
     'table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid #e2e6f1;vertical-align:top}.n{text-align:right;white-space:nowrap}</style></head><body>' +
     '<h1>' + esc(t.name) + '</h1><p class="m">' + (r ? esc(longD(r[0]) + ' – ' + longD(r[1])) : '') + ' · copia guardada el ' + esc(longD(today())) + '</p>' +
-    [...tripDays(t), ...(t.stops.some(s => !s.date) ? ['none'] : [])].map(d => { const st = dayStops(t, d); return '<h2 style="border-color:' + dayC(t, d === 'none' ? '' : d) + '">' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' · ' + esc(longD(d))) + '</h2>' + (st.length ? st.map(s => '<div class="s"><div class="t">' + esc(s.time || '—') + '</div><div><b>' + esc(s.title) + '</b><div class="m">' + esc([TYPES[s.type], s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' · Reserva ' + esc(s.ref) : '') + '</div>' + (s.notes ? '<div>' + esc(s.notes) + '</div>' : '') + '<div class="m"><a href="' + esc(gmaps(s)) + '">Abrir en el mapa</a></div></div></div>').join('') : '<p class="m">Día libre</p>'); }).join('') +
+    [...tripDays(t), ...(t.stops.some(s => !s.date) ? ['none'] : [])].map(d => { const st = dayStops(t, d); return '<h2 style="border-color:' + dayC(t, d === 'none' ? '' : d) + '">' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' · ' + esc(longD(d))) + '</h2>' + (st.length ? st.map((s, k) => '<div class="s"><div class="t">' + esc(spanT(s, endEst(s, st[k + 1])) || '—') + '</div><div><b>' + esc(s.title) + '</b><div class="m">' + esc([TYPES[s.type], s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' · Reserva ' + esc(s.ref) : '') + '</div>' + (s.notes ? '<div>' + esc(s.notes) + '</div>' : '') + '<div class="m"><a href="' + esc(gmaps(s)) + '">Abrir en el mapa</a></div></div></div>').join('') : '<p class="m">Día libre</p>'); }).join('') +
     (td.length ? '<h2 style="border-color:#0e1430">Lista</h2>' + Object.entries(TPH).map(([k, l]) => { const xs = td.filter(x => phOf(x) === k); return xs.length ? '<h3>' + l + '</h3>' + xs.map(x => '<div>' + (x.done ? '☑' : '☐') + ' ' + esc(x.text) + (x.who ? ' <span class="m">· para ' + esc(x.who) + '</span>' : '') + '</div>').join('') : ''; }).join('') : '') + '</body></html>'; }
 function saveFile(name, data, type) {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
@@ -1639,7 +1662,7 @@ function bookHtml(t, n) {
     '<div class="bkst"><span><b>' + ds.length + '</b>días</span><span><b>' + t.stops.length + '</b>paradas</span><span><b>' + t.photos.length + '</b>fotos</span>' + (dyN ? '<span><b>' + dyN + '</b>' + (dyN === 1 ? 'entrada de diario' : 'entradas de diario') + '</span>' : '') + '</div></section>';
   for (const d of ds) { const st = dayStops(t, d), dy = dayDiary(t, d), ph = pickN(dayPhotos(t, d), n), c = dayC(t, d);
     h += '<section class="bkd" style="--c:' + c + '"><h2>Día ' + dayN(t, d) + '<small>' + esc(cap(longD(d)) + (cities(st).length ? ' · ' + cities(st).join(' → ') : '')) + '</small></h2>' +
-      (st.length ? st.map(s => '<div class="bks"><b>' + esc(s.time || '') + '</b><div>' + esc(s.title) + (s.city || s.notes ? ' <span>· ' + esc([s.city, s.notes].filter(Boolean).join(' · ').slice(0, 160)) + '</span>' : '') + '</div></div>').join('') : '<p class="bkm">Día libre</p>') +
+      (st.length ? st.map((s, k) => '<div class="bks"><b>' + esc(spanT(s, endEst(s, st[k + 1])) || '') + '</b><div>' + esc(s.title) + (s.city || s.notes ? ' <span>· ' + esc([s.city, s.notes].filter(Boolean).join(' · ').slice(0, 160)) + '</span>' : '') + '</div></div>').join('') : '<p class="bkm">Día libre</p>') +
       dy.map(x => '<blockquote>' + esc(x.text) + '<cite>— ' + esc(x.by || 'Alguien') + '</cite></blockquote>').join('') +
       (ph.length ? '<div class="bkp">' + ph.map(p => '<figure><img alt="' + esc(p.caption || '') + '" data-pid="' + esc(p.id) + '" src="' + esc(bkCache.get(p.id) || imgSrc(p.thumb)) + '">' + (p.caption ? '<figcaption>' + esc(p.caption) + '</figcaption>' : '') + '</figure>').join('') + '</div>' : '') + '</section>'; }
   return h + '<p class="bkf">Hecho con Cuaderno de viaje · ' + esc(longD(today())) + '</p>'; }

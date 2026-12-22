@@ -121,14 +121,21 @@ export async function cloudStore(config) {
     del: p => F.deleteDoc(ref(p)),
     async setMany(list, onProgress) {
       // Las fotos grandes van una a una: un lote no puede pasar de 10 MB.
-      for (const [p, d] of list.filter(([p]) => p.split('/')[2] === 'full')) F.setDoc(ref(p), d).catch(() => {});
+      const bad = new Set(), ps = [], sent = (pr, k) => ps.push(pr.catch(e => { console.warn(e); bad.add(k || 'meta'); }));
+      for (const [p, d] of list.filter(([p]) => p.split('/')[2] === 'full')) sent(F.setDoc(ref(p), d), 'full');
       list = list.filter(([p]) => p.split('/')[2] !== 'full');
-      for (let i = 0; i < list.length; i += 50) {
-        const b = F.writeBatch(db);
-        for (const [p, d] of list.slice(i, i + 50)) b.set(ref(p), JSON.parse(JSON.stringify(d)));
-        b.commit().catch(() => {});
-        onProgress?.(Math.min(i + 50, list.length), list.length);
-      }
+      // Un lote entra entero o no entra: cada tipo de dato va en los suyos, para que un permiso que falte no arrastre a los demás.
+      const kinds = [...new Set(list.map(([p]) => p.split('/')[2]))]; let n = 0;
+      for (const k of kinds) { const xs = list.filter(([p]) => p.split('/')[2] === k);
+        for (let i = 0; i < xs.length; i += 50) {
+          const b = F.writeBatch(db), part = xs.slice(i, i + 50);
+          for (const [p, d] of part) b.set(ref(p), JSON.parse(JSON.stringify(d)));
+          sent(b.commit(), k); n += part.length;
+          onProgress?.(n, list.length);
+        } }
+      // No se espera al servidor (sin conexión no contestaría): quien lo necesite, que espere a «done»: da los tipos
+      // de dato que la nube ha rechazado ([] si lo tiene todo).
+      return { done: Promise.all(ps).then(() => [...bad]) };
     },
     async getFull(tid, pid) {
       const s = await F.getDoc(F.doc(db, 'trips', tid, 'full', pid));

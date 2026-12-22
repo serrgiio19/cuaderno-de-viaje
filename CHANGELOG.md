@@ -2,6 +2,18 @@
 
 Lo que cambia en cada versión, en términos de la app. La versión es el número de la caché en `sw.js` (`cdv-shell-vN`).
 
+## Versión 27
+
+Solo cambia la importación de Excel. Los viajes ya creados no se tocan.
+
+- **Horas:** entiende «3:30 PM», «3 - 5 pm», «5 de la tarde», «1030» y 9,30 escrito como número.
+- **Fechas:** entiende las de Estados Unidos (03/25/2027), las escritas en inglés, «15-mar-27», «del 16 al 17 de marzo» (cuenta el primer día), la fecha y la hora en la misma celda y los Excel antiguos de Mac.
+- **Filas que se perdían:** sitios que empiezan por «Suma» o «Total» (Sumatra), días con ciudad y sin actividad, y tablas con precio que se tomaban por gastos.
+- **Varias líneas en una celda, sin hora:** cada actividad es una parada; los detalles («Entrada 15 €») van a sus notas.
+- **Columna de alojamiento:** crea la parada del hotel el día en que cambia.
+- **Otras formas:** cabecera más abajo, tablas de días una al lado de otra, una hoja por ciudad y CSV con tildes guardado desde Excel.
+- **Vista previa:** cuántas filas ha leído si falta alguna, qué fechas u horas no entiende, y qué hojas se importan. Las ocultas, las descartadas y las de gastos salen sin marcar.
+
 ## Versión 26
 
 Seis cambios que se notan, explicados antes y con el visto bueno del usuario.

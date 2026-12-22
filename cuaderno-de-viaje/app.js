@@ -53,17 +53,19 @@ function yOf(mo, d, ctx) {
   let y = ctx.yearSet ? ctx.year : new Date().getFullYear(); const s = okD(y, mo, d);
   if (s && (ctx.last ? s < addD(ctx.last, -180) : !ctx.yearSet && s < addD(today(), -60))) y++;
   return y; }
-// Una fecha con día y mes: 2026-12-15, 15/12, 15/12/26, 15.12.2026, 15-12-2026, «15 de diciembre», «15 dic 2026».
+// Una fecha con día y mes: 2026-12-15, 15/12, 15/12/26, 15.12.2026, 15-12-2026, «15 de diciembre», «15 dic 2026», «15-dic-26»,
+// «December 15, 2026». Con ctx.us, el mes va delante (12/15/2026). «Mar 16» es martes 16, o el 16 de marzo si el archivo está en inglés (ctx.en).
 // Con `at`, solo si empieza justo ahí.
-const DRE = /(\d{4})-(\d{1,2})-(\d{1,2})|(?<!\d)(\d{1,2})([\/.\-])(\d{1,2})(?:\5(\d{4}|\d{2}))?(?!\d|:\d)|(?<!\d)(\d{1,2})\s*(?:de\s+)?([a-z]{3,})\.?(?:,?\s*(?:de\s+|del\s+)?(\d{4}))?/;
+const DRE = /(\d{4})-(\d{1,2})-(\d{1,2})|(?<!\d)(\d{1,2})([\/.\-])(\d{1,2})(?:\5(\d{4}|\d{2}))?(?!\d|:\d)|(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?:\s*(?:de\s+|of\s+)?|-)([a-z]{3,})\.?(?:(?:,?\s*(?:de\s+|del\s+)?|-)(\d{4})|-(\d{2})(?!\d))?|(?<![a-z])([a-z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?![\d:.\/])(?:,?\s+(\d{4}))?/;
 function absDate(t, ctx, at) {
   const re = new RegExp(DRE.source, at == null ? 'g' : 'y'); if (at != null) re.lastIndex = at;
   let m;
   while ((m = re.exec(t))) {
     let y = null, mo, d;
     if (m[1]) { y = +m[1]; mo = +m[2]; d = +m[3]; }
-    else if (m[4]) { d = +m[4]; mo = +m[6]; if (m[7]) y = +m[7]; else if (m[5] === '-') mo = 0; }
-    else { d = +m[8]; mo = MONW.has(m[9]) ? MOI[m[9].slice(0, 3)] : 0; if (m[10]) y = +m[10]; }
+    else if (m[4]) { d = +m[4]; mo = +m[6]; if (m[7]) y = +m[7]; else if (m[5] === '-') mo = 0; if (mo && m[5] !== '.' && (ctx.us ? d <= 12 : mo > 12 && d <= 12 && y != null)) [d, mo] = [mo, d]; }
+    else if (m[8]) { d = +m[8]; mo = MONW.has(m[9]) ? MOI[m[9].slice(0, 3)] : 0; if (m[10] || m[11]) y = +(m[10] || m[11]); }
+    else { d = +m[13]; mo = MONW.has(m[12]) && m[12] !== 'set' && (m[12] !== 'mar' || ctx.en) ? MOI[m[12].slice(0, 3)] : 0; if (m[14]) y = +m[14]; }
     if (mo >= 1 && mo <= 12) {
       if (y != null && y < 100) y += 2000;
       if (y == null) y = yOf(mo, d, ctx); else { ctx.year = y; ctx.yearSet = 1; }
@@ -119,15 +121,29 @@ function parseDate(v, ctx) {
   if (v == null || v === '') return '';
   if (v instanceof Date) return ymd(v);
   if (typeof v === 'number') { if (v > 20000 && v < 80000) return serial(v); if (ctx.dom && v >= 1 && v <= 31) return domDate(ctx, Math.floor(v)); if (v >= 1 && v < 400) { ctx.rel = 1; return addD(ctx.start, Math.floor(v) - 1); } return ''; }
-  const s = String(v).trim(); let m;
+  // «Del 16 al 18 de marzo», «16-18/03»: el primer día
+  const s = String(v).trim().replace(/(?<![\d\/.])(\d{1,2})\s*(?:-|–|al?|y)\s*\d{1,2}(?=\s*(?:de\s+)?[a-z]{3,}|\/\d)/i, (x, a, i, all) => MONW.has((/^\s*(?:de\s+)?([a-z]+)/.exec(low(all).slice(i + x.length)) || [])[1]) || all[i + x.length] === '/' ? a : x); let m;
   if (m = /^(\d{1,3})$/.exec(s)) { if (ctx.dom) return domDate(ctx, +m[1]); ctx.rel = 1; return addD(ctx.start, +m[1] - 1); }
   const L = dayLabel(s, ctx); if (L) return L.d;
   // Una fecha en medio del texto («Llegada 15/12»)
   const t = low(s), a = absDate(t, ctx); if (a) return a.d;
   if (m = /(?<!\d)(\d{1,2})-(\d{1,2})(?!\d)/.exec(t)) return okD(yOf(+m[2], +m[1], ctx), +m[2], +m[1]);
   return ''; }
+// «3:30 PM», «8 p. m.», «3 - 5 pm», «5 de la tarde» → 24 horas, en cualquier texto
+const h24 = (h, mi, pm) => pad(pm ? (h < 12 ? h + 12 : h) : h === 12 ? 0 : h) + ':' + (mi || '00');
+const t24 = v => typeof v !== 'string' || !/\d/.test(v) || !/[ap]\.?\s?m|de la (?:tarde|noche)/i.test(v) ? v :
+  v.replace(/(?<![\d:.\/])(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?(\s*(?:-|–|a|to)\s*)(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])(?:\.\s?m\.?|m)(?![a-z])/gi, (x, h, mi, s, k, mk, p) => { const pm = /p/i.test(p); return h24(+h, mi, pm && (+h % 12) <= (+k % 12)) + s + h24(+k, mk, pm); })
+    .replace(/(?<![\d:.\/])(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])(?:\.\s?m\.?|m)(?![a-z])/gi, (x, h, mi, p) => h24(+h, mi, /p/i.test(p)))
+    .replace(/(?<![\d:.\/])(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*h?\s+de la (tarde|noche)/gi, (x, h, mi, p) => h24(+h, mi, /tarde/i.test(p) || +h >= 6 && +h < 12));
+// La hora de una celda con fecha y hora juntas («15/03/2027 10:30», o la fecha de Excel con hora)
+const timeIn = v => typeof v === 'number' ? (v > 20000 && v % 1 > 1e-5 ? parseTime(v % 1) : '') : (m => m ? pad(+m[1]) + ':' + m[2] : '')(/(?:^|[\s,T])(2[0-3]|[01]?\d)[:h]([0-5]\d)(?!\d)/.exec(String(v ?? '')));
+// ¿Es una fecha y no una hora? (la columna «Salida» de una hoja de hoteles)
+const dateish = v => typeof v === 'number' ? v > 20000 && v % 1 < 1e-5 : /^\s*(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2})\s*$/.test(String(v ?? ''));
 function parseTime(v) {
-  if (v == null || v === '') return '';
+  if (v == null || v === '' || dateish(v)) return '';
+  const jn = typeof v === 'number' && Number.isInteger(v) || typeof v === 'string' && /^\s*\d{3,4}\s*$/.test(v) ? +v : 0; // «1030», «900»
+  if (jn >= 100) return jn < 2400 && jn % 100 < 60 ? pad(Math.floor(jn / 100)) + ':' + pad(jn % 100) : '';
+  if (typeof v === 'number' && v >= 1 && v < 24 && v % 1 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6) { const x = Math.round(v * 100); return x % 100 < 60 ? pad(Math.floor(x / 100)) + ':' + pad(x % 100) : ''; } // «9,30» escrito como número
   if (typeof v === 'number') { const f = v % 1; if (f === 0 && v >= 0 && v < 24) return pad(v) + ':00'; const mm = Math.round(f * 1440); return pad(Math.floor(mm / 60) % 24) + ':' + pad(mm % 60); }
   const w = norm(v);
   if (!/\d/.test(w)) { if (/madrugada/.test(w)) return '07:00'; if (/desayuno|breakfast/.test(w)) return '08:30'; if (/manana|morning/.test(w)) return '09:00'; if (/mediodia|almuerzo|noon/.test(w)) return '13:00';
@@ -145,7 +161,7 @@ function parseCoords(v) {
   if (!m) return null; const la = +m[1], lo = +m[2]; return Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? [la, lo] : null; }
 function normStop(o, ctx) {
   let title = String(o.title ?? '').trim(); if (!title) return null;
-  let notes = String(o.notes ?? '').trim(), time = parseTime(o.time), m, tt = '', end = parseTime(o.end) || rngEnd(o.time);
+  let notes = String(o.notes ?? '').trim(), time = parseTime(o.time) || timeIn(o.dt), m, tt = '', end = parseTime(o.end) || rngEnd(o.time);
   // «10:00 Museo», «10.30 - 12:00: Museo», «Tarde: paseo»: la hora sale del texto y se quita del título
   if (m = /^(?:(2[0-3]|[01]?\d)[:.h]([0-5]\d)|(2[0-3]|1\d|0?[6-9])h(?=\s))\s*(?:h|hs)?(?:\s*(?:-|–|a)\s*(?:2[0-3]|[01]?\d)(?:[:.h][0-5]\d)?\s*h?)?(?:\s*(?:en adelante|aprox\.?|aproximadamente))?\s*[-–—:|·.,)]?\s*(?=\S)/i.exec(title)) { tt = m[1] ? pad(+m[1]) + ':' + m[2] : pad(+m[3]) + ':00'; if (!end || !/\d/.test(String(o.time))) end = rngEnd(m[0]) || end; title = title.slice(m[0].length).trim(); }
   else if (m = /^(?:por la\s+)?(madrugada|mañana|manana|mediodía|mediodia|tarde|noche)\s*[:\-–—]\s*(?=\S)/i.exec(title)) { if (!time) time = parseTime(m[1]); title = title.slice(m[0].length).trim(); }
@@ -190,7 +206,16 @@ const placeOf = s => { s = String(s ?? '').replace(/^[\s,()\-–—:|·.>→]+|[
     !/^(llegada|salida|vuelta|regreso|excursion|visita|dia|libre|viaje|traslado|ruta|playa|vuelo|tren|bus|paseo|compras|descanso|ida|tour|free|arrival|departure|manana|tarde|noche)/.test(w) ? s : ''; };
 // Una celda con varias líneas que empiezan por hora («09:00 Desayuno⏎10:30 Museo») son varias paradas;
 // las líneas sin hora van a las notas de la anterior.
-function cellStops(v) {
+// Sin horas, con «many» (cuadrículas y celdas de un día o una franja), cada línea que parece una actividad es una parada;
+// las que son un detalle («Reserva: …», «20 €», una frase larga) van a las notas de la anterior.
+const BUL = /^\s*(?:[-–•*·▪►]|\d{1,2}[.)])\s+/;
+const detail = x => x.length > 60 || /^[a-zà-ÿ(+]|[€$@]|https?:|:\s|[.;]$|\d{3,}/.test(x) || /^(?:reserva|entradas? |precio|tel|tlf|c[oó]digo|localizador|nota|ref\b|cerrado|abierto|horario|gratis|incluid|comprar|llevar|duraci[oó]n)/i.test(x);
+function cellStops(v, many) {
+  if (many) { const raw = String(v ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean), bul = raw.filter(x => BUL.test(x)).length >= 2;
+    if (raw.length > 1 && !raw.some(x => /^(?:2[0-3]|[01]?\d)[:.h][0-5]\d/.test(x) || /^(?:por la\s+)?(?:mañana|manana|mediod[ií]a|tarde|noche)\s*[:\-–—]/i.test(x))) { const out = [];
+      for (const x of raw) { const y = x.replace(BUL, ''); const pt = norm(out[out.length - 1]?.title); // «Shibuya⏎Cruce de Shibuya»: la segunda explica la primera
+        if (!out.length || (bul ? BUL.test(x) : !detail(x) && !(pt.length > 3 && norm(y).includes(pt)))) out.push({ title: y, notes: '' }); else out[out.length - 1].notes += (out[out.length - 1].notes ? '\n' : '') + y; }
+      return out; } }
   const ls = String(v ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean), tl = x => /^(?:2[0-3]|[01]?\d)[:.h][0-5]\d/.test(x) || /^(?:por la\s+)?(?:mañana|manana|mediodía|mediodia|tarde|noche)\s*[:\-–—]/i.test(x);
   if (ls.length < 2 || ls.filter(tl).length < 2) return ls.length ? [{ title: ls[0], notes: ls.slice(1).join('\n') }] : [];
   const out = [];
@@ -198,7 +223,7 @@ function cellStops(v) {
   return out; }
 const cellTxt = v => v instanceof Date ? shortD(ymd(v)) : typeof v === 'number' ? (v > 20000 && v < 80000 ? shortD(serial(v)) : v > 0 && v < 1 ? parseTime(v) : String(v)) : String(v ?? '').trim();
 const filled = r => r.map((c, j) => [c, j]).filter(([c]) => c !== '' && c != null && String(c).trim() !== '');
-const TOTAL = r => r.some(c => typeof c === 'string' && /^(total|subtotal|suma|gastosporpersona|porpersona|totalgastos|importetotal)/.test(norm(c)));
+const TOTAL = r => r.some(c => typeof c === 'string' && /^(?:(?:sub|gran )?total(?:es)?|suma(?: total)?|(?:gastos? |total |coste |precio )?por persona|(?:importe|gastos?|coste|precio|presupuesto) total(?:es)?|(?:sub)?total (?:de |del |gast|general|viaje|por |import|a pagar|pagado|persona|eur|€).*)$/.test(low(c).replace(/[\s:=.]+$/, '').trim()));
 // ¿Una fila con dos o más días («Día 1 | Día 2», «Lunes 15 | Martes 16»)? Son las columnas de una cuadrícula.
 function dayRow(r, ctx) {
   const c = { ...ctx }, got = [], cs = filled(r);
@@ -223,9 +248,19 @@ function guessCols(rows, ctx) {
   pick('city', x => x.tx >= x.n * .5 && x.n >= 3 && x.u <= x.n * .5 && x.len / x.tx <= 25);
   pick('notes', x => x.tx >= x.n * .5);
   return map; }
-function parseBook(wb) {
-  const out = { meta: {}, stops: [], todos: [], warn: [], rel: false };
-  const sheets = wb.SheetNames.map(n => ({ n, ws: wb.Sheets[n], rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) }));
+// «pick»: { nombre de la hoja: true | false } cuando el usuario elige en la vista previa. Si no, las ocultas y las descartadas no se leen.
+const OLDSH = /descartad|borrador|no usar|no vale|^(?:antiguo|viejo|old)$|(?:plan|version|copia|itinerario|ruta) (?:antigu|viej)|\((?:antigu[oa]|viej[oa]|old)\)|discarded|\bdraft\b/;
+function parseBook(wb, pick = {}) {
+  const out = { meta: {}, stops: [], todos: [], warn: [], rel: false, sheets: [], lost: [], odd: [], rows: 0 };
+  const d04 = wb.Workbook?.WBProps?.date1904 ? 1462 : 0, fix = c => typeof c === 'number' && d04 && c > 20000 ? c + d04 : t24(c); // Excel antiguos de Mac cuentan los días desde 1904
+  const all = wb.SheetNames.map((n, i) => ({ n, hid: !!wb.Workbook?.Sheets?.[i]?.Hidden, ws: wb.Sheets[n], rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }).map(r => Array.from(r, fix)) })).filter(s => s.rows.some(r => r.some(c => c !== '')));
+  const def = s => !s.hid && !OLDSH.test(low(s.n)), any = all.some(def), on = s => pick[s.n] ?? (def(s) || !any);
+  for (const s of all) out.sheets.push(s.info = { n: s.n, on: on(s), hid: s.hid, k: '', c: 0 });
+  const sheets = all.filter(on);
+  // ¿Fechas con el mes delante (3/25/2027)? ¿En inglés («Mar 16» = 16 de marzo)? Se decide mirando todo el archivo
+  let us = 0, eu = 0, en = 0, es = 0, amb = '';
+  for (const s of sheets) for (const r of s.rows) for (const c of r) if (typeof c === 'string' && c) { const m = /^\s*(\d{1,2})[\/\-](\d{1,2})(?:[\/\-]\d{2,4})?(?!\d)/.exec(c); if (m && c.length < 25) { if (+m[1] > 12 && +m[2] <= 12) eu++; else if (+m[2] > 12 && +m[2] <= 31 && +m[1] <= 12 && +m[1]) us++; else if (!amb && m[1] !== m[2]) amb = c.trim(); }
+    const w = words(c); if (/ (date|time|activity|day|january|february|march|april|june|july|august|october|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|apr|aug|dec|mon|tue|wed|thu|fri) /.test(w)) en++; if (/ (fecha|hora|actividad|dia|lunes|martes|miercoles|jueves|viernes|sabado|domingo|enero|abril|agosto|diciembre|lun|mie|jue|vie|sab|dom|abr|ago|dic|de|del|la|el) /.test(w)) es++; }
   for (const s of sheets) { const nn = norm(s.n);
     const kv = s.rows.length && s.rows.every(r => r.filter(c => c !== '').length <= 2);
     if (kv && (/^(viaje|info|datos|config|resumen|trip)/.test(nn) || s.rows.some(r => /^(nombre|moneda|presupuesto|viajeros)/.test(norm(r[0]))))) {
@@ -233,19 +268,25 @@ function parseBook(wb) {
         if (/^(viajeros|personas|people|travelers)/.test(k)) out.meta.people = String(v).split(/[,;/]| y /).map(x => x.trim()).filter(Boolean);
         else if (/^(nombre|viaje|titulo|name)/.test(k)) out.meta.name = String(v);
         else if (/^(inicio|fechainicio|fechadeinicio|salida|start|desde)/.test(k)) out.meta.start = v; }
-      s.meta = 1; } }
-  const dc = { start: today(), year: new Date().getFullYear() };
+      s.meta = 1; s.info.k = 'datos'; } }
+  const dc = { start: today(), year: new Date().getFullYear(), us: us > 0 && !eu, en: en > es };
+  if (dc.en && !us && !eu && amb) out.odd.push('Leo las fechas como día/mes: «' + amb + '» es el día ' + parseInt(amb));
   if (out.meta.start) { const d = parseDate(out.meta.start, dc); if (d) dc.start = d; }
   for (const s of sheets) { if (s.meta) continue;
     const nn = norm(s.n);
-    if (/^(lista|tareas|pendiente|porhacer|checklist|equipaje|maleta|todo|preparativos|quellevar|cosasquellevar|antes|durante|documentacion|packing|recordatorios?)/.test(nn) || listHead(s.n)) { readList(s.rows, out, s.n); continue; }
+    if (/^(lista|tareas|pendiente|porhacer|checklist|equipaje|maleta|todo|preparativos|quellevar|cosasquellevar|antes|durante|documentacion|packing|recordatorios?)/.test(nn) || listHead(s.n)) { const t0 = out.todos.length; readList(s.rows, out, s.n); s.info.k = 'lista'; s.info.c = out.todos.length - t0; continue; }
     const n0 = out.stops.length, ctx = { ...dc, last: '', rel: 0 };
-    const r = readSheet(s, out, ctx, dc);
-    if (r === 'exp') out.warn.push('Hoja «' + s.n + '»: es de gastos y no se importa (esta app ya no lleva gastos).');
+    const r = readSheet(s, out, ctx, dc, pick[s.n]); s.info.c = out.stops.length - n0; s.st = out.stops.slice(n0);
+    if (r === 'exp') { s.info.k = 'gastos'; s.info.on = false; out.warn.push('Hoja «' + s.n + '»: es de gastos y no se importa (esta app ya no lleva gastos).'); }
     else if (r === 'none') { if (s.rows.some(x => x.some(c => c !== ''))) out.warn.push('Hoja «' + s.n + '»: no encontré columnas reconocibles.'); }
     if (out.stops.length > n0 && ctx.rel) out.rel = true; }
+  // Una hoja por ciudad («Roma», «Florencia»), sin columna de ciudad: el nombre de la hoja es la ciudad
+  const it = sheets.filter(s => s.st?.length), nc = s => !dayLabel(s.n, { ...dc }) && !/^(itinerari|plan|hoja|sheet|viaje|ruta|agenda|programa|horario|semana|vuelo|hotel|alojamiento|transporte|actividad|visita|restaurante|comida|reserva|resumen|mapa|opcion|version|ideas?|parte|grupo|familia)/.test(norm(s.n)) ? placeOf(s.n) : '';
+  const cs = it.filter(s => s.st.every(x => !x.city) && nc(s)); if (it.length > 1 && cs.length === it.length) { for (const s of cs) for (const x of s.st) x.city = nc(s); out.warn.push('Uso el nombre de cada hoja como ciudad: ' + cs.map(nc).join(', ')); }
   // La misma tarea dos veces (en la hoja Lista y en el itinerario): una sola
   const seenT = new Set(); out.todos = out.todos.filter(x => { const k = x.ph + '|' + norm(x.text); if (seenT.has(k)) return false; seenT.add(k); return true; });
+  // Horas de madrugada: casi siempre son de la tarde («3:30» por «15:30»)
+  for (const x of out.stops) if (x.time >= '01:00' && x.time < '06:00' && !['vuelo', 'tren', 'bus', 'hotel'].includes(x.type)) out.odd.push('«' + x.title + '» queda a las ' + x.time + ', de madrugada');
   return out; }
 // Una hoja de itinerario, en cualquiera de estas formas:
 //  · tabla con cabecera (Fecha, Hora, Actividad…), con o sin títulos de día entre medias («Día 2 – Oporto»);
@@ -253,7 +294,7 @@ function parseBook(wb) {
 //  · una hoja por día (la hoja se llama «Día 1», «Lunes 15», «15-12»…);
 //  · cuadrícula con un día por columna (y la hora o la franja en la primera columna);
 //  · un día por fila con columnas de franja («Mañana», «Tarde», «Noche»).
-function readSheet(s, out, ctx, dc) {
+function readSheet(s, out, ctx, dc, force) {
   const rows = s.rows, ws = s.ws, push = o => { const st = normStop(o, ctx); if (st) { out.stops.push(st); if (sec) sec.n++; return st; } };
   const sl = dayLabel(s.n, ctx); let cur = sl ? sl.d : '', sec = sl ? { d: sl.d, rest: sl.rest, city: placeOf(sl.rest), n: 0 } : null; ctx.last = cur;
   // Un día sin ninguna parada debajo («Día 5: día libre en la playa») se queda con su título como parada
@@ -265,12 +306,16 @@ function readSheet(s, out, ctx, dc) {
     if (dayRow(rows[i], { ...ctx })) { gi = i; break; }
     const m = mapHeaders(rows[i]), sl = rows[i].filter(h => typeof h === 'string' && !/\d/.test(h) && TIMEISH(h)).length;
     if (Object.keys(m).length >= 2 && (m.title != null || m.amount != null) || sl >= 2 && (m.date != null || m.city != null)) { hi = i; map = m; break; } }
+  // Con mucho texto de presentación, la cabecera puede estar más abajo: solo vale si es clara (fecha u hora, y tres columnas conocidas)
+  if (hi < 0 && gi < 0) for (let i = 15; i < Math.min(60, rows.length); i++) { const h = rows[i].map(norm), n = FIELDS.filter(([, al]) => h.some(x => al.includes(x))).map(x => x[0]); if (n.length >= 3 && n.includes('title') && (n.includes('date') || n.includes('time'))) { hi = i; map = mapHeaders(rows[i]); break; } }
   if (gi >= 0) { readGrid(rows, ws, gi, ctx, push, out); return 'ok'; }
-  let slots = [], extras = [], hk = '', dayCol = -1, tdCol = -1, lm = null;
+  let slots = [], extras = [], hk = '', dayCol = -1, tdCol = -1, hoCol = -1, lm = null; let dayCity = {}; const hot = [], solo = [], r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
   if (hi >= 0) {
     const H = rows[hi], body = rows.slice(hi + 1);
     // Las hojas de gastos se saltan: la app ya no lleva gastos (eso va en otra app)
-    if (/gasto|presupuesto|coste|expense|budget|cost|cuenta/.test(norm(s.n)) || map.amount != null && map.time == null && map.lat == null && map.coords == null && map.city == null && map.address == null && !/itin|plan|ruta|agenda|dia/.test(norm(s.n))) return 'exp';
+    // Una tabla con precio pero con «Actividad», «Lugar», «Plan»… es un itinerario; con «Concepto» o quién paga, son gastos.
+    const act = map.title != null && /^(actividad|lugar|parada|plan|visita|itinerario|programa|quehacer|quever|activity|place|evento|event)/.test(norm(H[map.title])) && map.payer == null && map.for == null, nm = norm(s.n), pl = /itin|plan|ruta|agenda|dia/.test(nm);
+    if (!force && (/gasto|presupuesto|coste|expense|budget|cost|cuenta/.test(nm) ? !(act && (map.time != null || pl)) : map.amount != null && map.time == null && map.lat == null && map.coords == null && map.city == null && map.address == null && !pl && !(act && map.date != null))) return 'exp';
     // Columnas de franja: «Mañana | Tarde | Noche» (un día por fila)
     slots = H.map((h, j) => [j, typeof h === 'string' && !/\d/.test(h) && TIMEISH(h) ? parseTime(h) : '']).filter(x => x[1] && !Object.entries(map).some(([f, c]) => c === x[0] && f !== 'title' && f !== 'time'));
     if (slots.length >= 2) { for (const f of ['title', 'time']) if (slots.some(x => x[0] === map[f])) delete map[f];
@@ -279,6 +324,7 @@ function readSheet(s, out, ctx, dc) {
     else slots = [];
     // La hora o la fecha sin nombre reconocible: por el contenido de la columna
     const free = j => !Object.values(map).includes(j) && !slots.some(x => x[0] === j) && j !== dayCol, share = (j, ok) => { const v = body.map(r => r[j]).filter(c => c !== '' && c != null); return v.length && v.filter(ok).length >= v.length * .6; };
+    for (const f of ['time', 'end']) if (map[f] != null && share(map[f], dateish)) delete map[f]; // «Salida» con fechas (hoteles)
     if (map.time == null) { const j = H.findIndex((_, j) => free(j) && share(j, TIMEISH)); if (j >= 0) map.time = j; }
     if (map.date == null) { const j = H.findIndex((_, j) => free(j) && share(j, v => typeof v !== 'number' || v > 20000) && share(j, v => !!dayLabel(v, { ...ctx }))); if (j >= 0) map.date = j; }
     if (map.address == null) { const j = H.findIndex((h, j) => free(j) && /^(lugar|lugares|sitio|sitios|place|location|ubicacion|donde)$/.test(norm(h))); if (j >= 0) map.address = j; }
@@ -290,6 +336,9 @@ function readSheet(s, out, ctx, dc) {
     // Columna «Pendiente» / «Por hacer»: lo que pone va a la lista (antes de salir)
     tdCol = H.findIndex((h, j) => free(j) && /^(pendiente|porhacer|tareas?|todo|quefalta|falta|recordar|noolvidar)/.test(norm(h)));
     if (tdCol >= 0) extras = extras.filter(([j]) => j !== tdCol);
+    // Columna «Alojamiento» u «Hotel»: cada vez que cambia, una parada de alojamiento ese día (así la app sabe dónde dormís)
+    hoCol = map.title == null && !slots.length ? -1 : H.findIndex((h, j) => free(j) && /^(alojamiento|hotel|dondedormi|dormimos|dormir|pernocta|accommodation|lodging)/.test(norm(h)));
+    if (hoCol >= 0) extras = extras.filter(([j]) => j !== hoCol);
     hk = H.map(norm).join('|'); }
   else { map = guessCols(rows, ctx); if (!map) return 'none';
     extras = (rows[0] || []).map((_, j) => [j, '']).filter(([j]) => !Object.values(map).includes(j) && rows.some(r => typeof r[j] === 'string' && /[a-z]/i.test(r[j]) && !TIMEISH(r[j]))); }
@@ -316,14 +365,23 @@ function readSheet(s, out, ctx, dc) {
     seen = true;
     const o = {}; for (const f in map) o[f] = r[map[f]];
     const d = parseDate(o.date, ctx); if (d) { cur = d; ctx.last = d; }
-    const ex = extras.map(([j, h]) => r[j] === '' || r[j] == null ? '' : (h ? h + ': ' : '') + cellTxt(r[j])).filter(Boolean).join('\n');
+    const n0 = out.stops.length, t0 = out.todos.length, tag = 'fila ' + (r0 + i + 1) + (out.sheets.filter(x => x.on).length > 1 ? ' de «' + s.n + '»' : ''), txt = cs.map(c => cellTxt(c[0])).join(' · ').slice(0, 90); out.rows++;
+    if (!d && String(o.date ?? '').trim() && /\d/.test(String(o.date))) out.odd.push('No entiendo la fecha «' + cellTxt(o.date) + '» (' + tag + ')');
+    if (typeof o.time === 'number' && o.time > 1 && o.time < 24 && o.time % 1 === .5) out.odd.push('La hora «' + String(o.time).replace('.', ',') + '» la leo como las ' + parseTime(o.time) + ' (' + tag + ')');
+    if (o.time !== '' && o.time != null && /\d/.test(String(o.time)) && !parseTime(o.time)) out.odd.push('No entiendo la hora «' + cellTxt(o.time) + '» (' + tag + ')');
+    const ex = extras.map(([j, h]) => r[j] === '' || r[j] == null ? '' : (h ? h + ': ' : '') + cellTxt(r[j])).concat(hoCol >= 0 && /^(por|pendiente|sin) ?/.test(low(r[hoCol])) ? cellTxt(rows[hi][hoCol]) + ': ' + cellTxt(r[hoCol]) : '').filter(Boolean).join('\n');
     const dv = dayCol >= 0 ? cellTxt(r[dayCol]) : '', dp = placeOf(dv);
-    const base = { ...o, date: cur, city: (o.city !== '' && o.city != null ? o.city : '') || dp || sec?.city || '' };
-    const one = (v, extra) => { cellStops(v).forEach((c, k) => push({ ...base, ...extra, title: c.title, notes: [c.notes, ...(k ? [] : [o.notes, dv && !dp ? dv : '', ex])].map(x => String(x ?? '').trim()).filter(Boolean).join('\n') })); };
+    const ho = hoCol >= 0 ? cellTxt(r[hoCol]).split(/\r?\n/)[0].trim() : ''; const hx = hoCol >= 0 ? cellTxt(r[hoCol]) : '', noH = /^(no|ninguno|casa|en casa|avion|vuelo|tren|bus|barco|ferry|en ruta|pendiente|vuelta|fin)\b|^(sin|por) /.test(low(ho)); if (ho && cur && ho.length > 2 && !noH) hot.push({ d: cur, t: ho, n: hx.split(/\r?\n/).slice(1).join('\n').trim(), c: String(o.city || '') || dp || sec?.city || '' });
+    const base = { ...o, dt: o.date, date: cur, city: (o.city !== '' && o.city != null ? o.city : '') || dp || (dayCity.d === cur ? dayCity.c : '') || sec?.city || '' };
+    const one = (v, extra) => { cellStops(v, slots.length > 0 || o.time == null || o.time === '').forEach((c, k) => push({ ...base, ...extra, title: c.title, notes: [c.notes, ...(k ? [] : [o.notes, dv && !dp ? dv : '', ex])].map(x => String(x ?? '').trim()).filter(Boolean).join('\n') })); };
     if (slots.length) { if (map.title != null) one(o.title); for (const [j, tm] of slots) if (r[j] !== '' && r[j] != null) one(r[j], { time: tm }); }
     else one(o.title);
+    // Fila sin actividad pero con sitio: el sitio es la parada si trae hora o si ese día no tiene ninguna otra
+    if (out.stops.length === n0) { const p = cellTxt(o.address) || cellTxt(o.city); if (p && cellTxt(o.time)) push({ ...base, title: p }); else if (p && cur) { solo.push({ ...base, title: p }); if (cellTxt(o.city)) dayCity = { d: cur, c: cellTxt(o.city) }; } else if (cs.some(([c, j]) => j !== map.date && j !== hoCol && typeof c === 'string' && /[a-zà-ÿ]{3}/i.test(c))) out.lost.push('«' + txt + '» (' + tag + ')'); }
     if (tdCol >= 0) { const v = cellTxt(r[tdCol]); if (v.length > 3 && !/^(si|no|ok|hecho|nada|ninguno|-)$/.test(norm(v))) { const ti = String(o.title ?? '').split(/\r?\n/)[0].trim(), x = todoOf([low(v).includes(low(ti)) || !ti ? v : v + ' · ' + ti], 'antes', out.meta.people); if (x) out.todos.push(x); } } });
   endSec();
+  for (const x of solo) if (!out.stops.some(y => y.date === x.date)) push(x);
+  let ph = ''; for (const x of hot) { if (norm(x.t) === ph) continue; ph = norm(x.t); if (!out.stops.some(y => y.date === x.d && norm(y.title).includes(ph))) push({ title: x.t, date: x.d, city: x.c, type: 'hotel', notes: x.n }); }
   return 'ok'; }
 // Cuadrícula: una columna por día (fila de cabecera con los días) y, a la izquierda, la hora o la franja de cada fila.
 function readGrid(rows, ws, gi, ctx, push, out) {
@@ -332,6 +390,9 @@ function readGrid(rows, ws, gi, ctx, push, out) {
     const row = rows[m.s.r - r0.r]; if (!row) continue; for (let c = m.s.c + 1; c <= m.e.c; c++) row[c - r0.c] = row[m.s.c - r0.c]; }
   for (let i = 0; i < gi; i++) { const cs = filled(rows[i]); if (cs.length === 1 && typeof cs[0][0] === 'string' && !out.meta.name && cs[0][0].trim().length <= 80) out.meta.name = cs[0][0].trim(); }
   let cols = dayRow(rows[gi], ctx); const city = {};
+  // Una tabla por día, una al lado de otra: debajo de cada día, sus columnas «Hora | Actividad»
+  const sub = rows[gi + 1] && cols.map((g, k) => { const m = mapHeaders(rows[gi + 1].slice(g.j, cols[k + 1]?.j)); return m.time != null && m.title != null ? { ...g, m } : null; });
+  if (sub && sub.every(Boolean)) { for (const r of rows.slice(gi + 2)) if (filled(r).length && !TOTAL(r)) { out.rows++; for (const g of sub) { const o = {}; for (const f in g.m) o[f] = r[g.j + g.m[f]]; if (o.title !== '' && o.title != null) push({ ...o, title: cellTxt(o.title), date: g.d }); } } return; }
   for (let i = gi + 1; i < rows.length; i++) { const r = rows[i], cs = filled(r); if (!cs.length || TOTAL(r)) continue;
     const dr = dayRow(r, { ...ctx, last: '' });
     if (dr) { if (dr.every(g => g.k === 'abs') && dr.length === cols.length && dr.every((g, k) => g.j === cols[k].j) && cols[0].k !== 'abs') cols = dr; else cols = dayRow(r, ctx); continue; }
@@ -339,7 +400,7 @@ function readGrid(rows, ws, gi, ctx, push, out) {
     const tm = lv !== '' && TIMEISH(lv) ? parseTime(lv) : '', isCity = /^(ciudad|destino|lugar|donde|zona|base|city)/.test(norm(lv));
     for (const g of cols) { const v = r[g.j]; if (v === '' || v == null) continue;
       if (isCity) { city[g.d] = cellTxt(v); continue; }
-      for (const c of cellStops(v)) push({ title: c.title, notes: c.notes, date: g.d, time: tm, type: tm || lv === '' ? '' : cellTxt(lv) }); } }
+      for (const c of cellStops(v, !/\d/.test(String(lv)))) push({ title: c.title, notes: c.notes, date: g.d, time: tm, type: tm || lv === '' ? '' : cellTxt(lv) }); } }
   for (const s of out.stops) if (!s.city && city[s.date]) s.city = city[s.date]; }
 // Títulos de lista: «Antes de salir», «Qué llevar», «Pendiente:», «Durante el viaje», «Después de salir»… → 'antes' | 'durante'
 function listHead(v) {
@@ -1334,6 +1395,8 @@ function toast(msg, undo) { const el = $('#toast'); $('#toastT').textContent = m
 /* ---------- import ---------- */
 const libs = {};
 const loadLib = src => libs[src] ??= new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete libs[src]; ko(new Error('lib')); }; document.head.appendChild(s); });
+// Un CSV puede venir en UTF-8 o, si lo guarda Excel en español, en Windows-1252 (con el otro se pierden tildes y eñes)
+function txtOf(b) { const u = new Uint8Array(b); if (u[0] === 0xFF && u[1] === 0xFE) return new TextDecoder('utf-16le').decode(b); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); } }
 async function readFile(f) {
   const pv = $('#prev'); pv.innerHTML = '<div class="prev"><span class="spin"></span> Leyendo «' + esc(f.name) + '»…</div>';
   const ext = (f.name.split('.').pop() || '').toLowerCase();
@@ -1347,29 +1410,42 @@ async function readFile(f) {
         todos: (Array.isArray(j.todos) ? j.todos : []).filter(x => x && String(x.text ?? '').trim()).map((x, i) => ({ id: 't' + uid(), text: String(x.text).trim().slice(0, 120), ph: x.ph === 'durante' ? 'durante' : 'antes', who: String(x.who || '').slice(0, 40), done: !!x.done, by: String(x.by || ''), at: num(x.at) || Date.now() + i })) };
       if (Array.isArray(j.exps) && j.exps.length) r.warn.push('Los gastos de la copia no se importan (esta app ya no lleva gastos).'); }
     else { await loadLib('lib/xlsx.full.min.js');
-      const wb = ['csv', 'tsv'].includes(ext) ? XLSX.read(await f.text(), { type: 'string', raw: true }) : XLSX.read(await f.arrayBuffer(), { type: 'array' });
-      r = parseBook(wb); r.name = r.meta.name || f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '); }
-    if (!r.stops.length && !r.todos.length) throw new Error('No encontré filas de itinerario. Revisa los nombres de columna o usa la plantilla.');
+      const wb = ['csv', 'tsv'].includes(ext) ? XLSX.read(txtOf(await f.arrayBuffer()), { type: 'string', raw: true }) : XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      r = parseBook(wb); r.wb = wb; r.file = f.name; r.name = r.meta.name || f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '); }
+    if (!r.stops.length && !r.todos.length && !(r.sheets?.length > 1)) throw new Error('No encontré filas de itinerario. Revisa los nombres de columna o usa la plantilla.');
     showPrev(r); }
   catch (e) { pv.innerHTML = '<div class="prev"><b>No se pudo importar.</b> ' + esc(e.message || 'Formato no válido') + '</div>'; } }
+// Lo dudoso, a la vista antes de crear el viaje: filas que no se han leído, fechas y horas que no se entienden
+function revisa(r) {
+  const xs = [...(r.lost || []).map(x => 'No he leído ' + x), ...(r.odd || [])]; if (!xs.length) return '';
+  const li = a => a.map(x => '<li>' + esc(x) + '</li>').join('');
+  return '<div class="note pvw"><div><b>Revisa esto en tu archivo</b><ul>' + li(xs.slice(0, 5)) + '</ul>' + (xs.length > 5 ? '<details><summary>Ver ' + (xs.length - 5) + ' más</summary><ul>' + li(xs.slice(5, 60)) + '</ul></details>' : '') + '</div></div>'; }
+// Con varias hojas, cuáles se importan. Las ocultas, las descartadas y las de gastos salen sin marcar
+function hojas(r) {
+  const xs = r.sheets || []; if (xs.length < 2) return '';
+  return '<fieldset class="pvh"><legend>Hojas del archivo</legend>' + xs.map((s, i) => '<label class="tog"><input type="checkbox" data-hoja="' + i + '"' + (s.on ? ' checked' : '') + '><span>' + esc(s.n) + '<small>' + esc([s.hid ? 'oculta' : '', s.k === 'gastos' ? 'parece de gastos' : s.k === 'datos' ? 'datos del viaje' : '', s.on && s.k !== 'datos' ? s.c + (s.k === 'lista' ? ' para la Lista' : s.c === 1 ? ' parada' : ' paradas') : ''].filter(Boolean).join(' · ')) + '</small></span></label>').join('') + '</fieldset>'; }
+const moveDays = (r, k) => { for (const x of r.stops) if (x.date) x.date = addD(x.date, k); for (const x of r.diary || []) { const d = addD(x.date, k); x.id = x.id.replace(x.date, d); x.date = d; } };
 function showPrev(r) {
   ui.imp = r; const pv = $('#prev');
   const ds = r.stops.map(x => x.date).filter(Boolean).sort(), noLoc = r.stops.filter(s => s.lat == null).length, nd = r.stops.filter(s => !s.date).length;
   // Lo que ha entendido, día a día, para comprobarlo antes de crear el viaje
   const days = [...new Set(ds)], byDay = days.map((d, i) => { const st = sortStops(r.stops.filter(s => s.date === d));
     return '<li><b>Día ' + (diffD(days[0], d) + 1) + ' · ' + esc(chipD(d)) + ' ' + esc(MO[pd(d).getMonth()]) + '</b>' + (st.find(s => s.city) ? ' · ' + esc(cities(st).join(' → ')) : '') + '<br><span>' + st.map(s => esc((s.time ? s.time + ' ' : '') + s.title)).join(' · ') + '</span></li>'; }).join('');
-  pv.innerHTML = '<div class="prev"><b>«' + esc(r.name) + '»</b><ul><li>' + r.stops.length + ' paradas del itinerario' + (ds.length ? ' en ' + days.length + (days.length === 1 ? ' día' : ' días') + ', del ' + esc(shortD(ds[0])) + ' al ' + esc(shortD(ds[ds.length - 1])) + ' de ' + pd(ds[ds.length - 1]).getFullYear() : '') + '</li>' +
+  pv.innerHTML = '<div class="prev"><b>«' + esc(r.name) + '»</b><ul><li>' + r.stops.length + (r.stops.length === 1 ? ' parada' : ' paradas') + ' del itinerario' + (ds.length ? ' en ' + days.length + (days.length === 1 ? ' día' : ' días') + ', del ' + esc(shortD(ds[0])) + ' al ' + esc(shortD(ds[ds.length - 1])) + ' de ' + pd(ds[ds.length - 1]).getFullYear() : '') + '</li>' +
+    (r.lost?.length ? '<li>He leído ' + (r.rows - r.lost.length) + ' de ' + r.rows + ' filas</li>' : '') +
     (nd ? '<li>' + nd + (nd === 1 ? ' parada sin día: irá a «Sin fecha»' : ' paradas sin día: irán a «Sin fecha»') + '</li>' : '') +
     (r.todos.length ? '<li>' + r.todos.length + (r.todos.length === 1 ? ' cosa' : ' cosas') + ' para la Lista: ' + Object.entries(TPH).map(([k, l]) => [r.todos.filter(x => x.ph === k).length, l.toLowerCase()]).filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(' y ') +
       (r.todos.some(x => x.done) ? ' (' + r.todos.filter(x => x.done).length + (r.todos.filter(x => x.done).length === 1 ? ' ya hecha)' : ' ya hechas)') : '') + '</li>' : '') +
     (noLoc ? '<li>' + noLoc + (noLoc === 1 ? ' parada sin coordenadas: la app la buscará' : ' paradas sin coordenadas: la app las buscará') + ' por su nombre</li>' : '') +
-    r.warn.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>' +
+    r.warn.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>' + revisa(r) + hojas(r) +
     (ds.length ? '<label class="f pvst">' + (r.rel ? 'Tu archivo no trae fechas: ¿qué día empieza el viaje?' : 'Primer día del viaje (cámbialo y se mueven todos los días)') + '<input type="date" id="impStart" value="' + ds[0] + '"></label>' +
       '<details class="pvd"><summary>Ver qué hay cada día' + (r.todos.length ? ' y en la Lista' : '') + '</summary><ul>' + byDay +
       Object.entries(TPH).map(([k, l]) => { const xs = r.todos.filter(x => x.ph === k); return xs.length ? '<li><b>Lista · ' + l + '</b><br><span>' + xs.map(x => esc((x.done ? '✓ ' : '') + x.text + (x.who ? ' (' + x.who + ')' : ''))).join(' · ') + '</span></li>' : ''; }).join('') + '</ul></details>' : '') +
-    '<div class="row"><button class="btn pri" data-imp="new">Crear viaje</button>' + (T && !T.sample ? '<button class="btn" data-imp="add">Añadir a «' + esc(T.name) + '»</button>' : '') + '<button class="btn" data-imp="x">Descartar</button></div></div>';
+    '<div class="row"><button class="btn pri" data-imp="new"' + (r.stops.length || r.todos.length ? '' : ' disabled') + '>Crear viaje</button>' + (T && !T.sample ? '<button class="btn" data-imp="add">Añadir a «' + esc(T.name) + '»</button>' : '') + '<button class="btn" data-imp="x">Descartar</button></div></div>';
   const st = $('#impStart'); if (st) st.onchange = () => { const v = st.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v === ds[0]) return;
-    const k = diffD(ds[0], v), op = $('.pvd')?.open; for (const x of r.stops) if (x.date) x.date = addD(x.date, k); for (const x of r.diary || []) { const d = addD(x.date, k); x.id = x.id.replace(x.date, d); x.date = d; } showPrev(r); if (op) $('.pvd').open = true; }; }
+    const k = diffD(ds[0], v), op = $('.pvd')?.open; moveDays(r, k); r.k = (r.k || 0) + k; showPrev(r); if (op) $('.pvd').open = true; };
+  pv.querySelectorAll('[data-hoja]').forEach(c => { c.onchange = () => { const op = $('.pvd')?.open, pick = Object.fromEntries(r.sheets.map((s, i) => [s.n, i === +c.dataset.hoja ? c.checked : s.on])), n = parseBook(r.wb, pick);
+    if (r.k) moveDays(n, r.k); n.sheets.forEach((s, i) => { s.k ||= r.sheets[i].k; }); showPrev(Object.assign(n, { wb: r.wb, k: r.k, file: r.file, name: n.meta.name || r.name })); if (op && $('.pvd')) $('.pvd').open = true; pv.querySelector('[data-hoja="' + c.dataset.hoja + '"]')?.focus(); }; }); }
 async function applyImport(mode) {
   const r = ui.imp; if (!r) return; ui.imp = null; $('#prev').innerHTML = '';
   if (mode === 'add') { await ST().setMany([...r.stops.map(s => [P('stops', s.id), s]), ...r.todos.map(x => [P('todos', x.id), x])]); if (!T.people.length && r.meta.people) { T.people = r.meta.people; saveMeta(); } }

@@ -1,5 +1,5 @@
 // Repaso completo de «Cuaderno de viaje»: recorre todas las pantallas y pulsa los botones principales.
-// Uso: node t12.js <app> <capturas> [online|offline]   (nunca usa Firebase: config.js = null)
+// Uso: node t12.js <app> <capturas> [online|offline]   (la red siempre es simulada; nunca usa Firebase: config.js = null)
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const [ROOT, OUT = 'caps9', NET = 'online'] = process.argv.slice(2);
@@ -10,7 +10,7 @@ const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 const R = []; const ok = (n, c, i = '') => R.push([c ? 'OK ' : 'MAL', n, i]);
 
 (async () => {
-  const b = await chromium.launch(NET === 'online' ? { proxy: { server: process.env.HTTPS_PROXY } } : {});
+  const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true, acceptDownloads: true });
   const errs = [], geo = [];
   await ctx.route('**/*', r => {
@@ -23,7 +23,7 @@ const R = []; const ok = (n, c, i = '') => R.push([c ? 'OK ' : 'MAL', n, i]);
     }
     if (u.host.startsWith('tile')) return r.fulfill({ status: 200, body: PNG, contentType: 'image/png' });
     if (u.host === 'nominatim.openstreetmap.org') { geo.push(u.searchParams.get('q')); return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ display_name: 'Elevador de Santa Justa, Lisboa', lat: '38.7121', lon: '-9.1394' }]) }); }
-    if (u.host === 'routing.openstreetmap.de') return NET === 'online' ? r.continue() : r.abort();
+    if (u.host === 'routing.openstreetmap.de') return NET === 'online' ? require('./ruta_falsa')(r) : r.abort();
     return r.abort();
   });
   const p = await ctx.newPage();

@@ -1,4 +1,4 @@
-// Transporte público por calles en el mapa (con el servidor de rutas real) y texto del aviso de retraso.
+// Transporte público por calles en el mapa (con rutas simuladas) y texto del aviso de retraso.
 const { chromium } = require('playwright'); const fs = require('fs'), path = require('path');
 const [ROOT, OUT = 'caps15', NET = 'online'] = process.argv.slice(2); fs.mkdirSync(OUT, { recursive: true });
 const T = { html: 'text/html', js: 'application/javascript', css: 'text/css', json: 'application/json', png: 'image/png', webmanifest: 'application/manifest+json' };
@@ -10,7 +10,7 @@ let bad = 0; const ok = (n, c, x = '') => { console.log((c ? 'OK  ' : 'MAL ') + 
     if (u.host === 'app.local') { if (u.pathname === '/config.js') return r.fulfill({ contentType: T.js, body: 'export const firebaseConfig = null;' });
       const f = path.join(ROOT, decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname)); return fs.existsSync(f) ? r.fulfill({ body: fs.readFileSync(f), contentType: T[f.split('.').pop()] || 'application/octet-stream' }) : r.fulfill({ status: 404 }); }
     if (u.host.startsWith('tile')) return r.fulfill({ body: PNG, contentType: 'image/png' });
-    if (u.host === 'routing.openstreetmap.de') { rq++; return NET === 'online' ? r.continue() : r.abort(); }
+    if (u.host === 'routing.openstreetmap.de') { rq++; return NET === 'online' ? require('./ruta_falsa')(r) : r.abort(); }
     return r.abort(); });
   const p = await ctx.newPage(); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED/.test(m.text())) errs.push(m.text()); });
   await p.addInitScript(() => localStorage.setItem('cdv.me', '"Ana"'));

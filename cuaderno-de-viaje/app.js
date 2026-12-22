@@ -253,7 +253,7 @@ const OLDSH = /descartad|borrador|no usar|no vale|^(?:antiguo|viejo|old)$|(?:pla
 function parseBook(wb, pick = {}) {
   const out = { meta: {}, stops: [], todos: [], warn: [], rel: false, sheets: [], lost: [], odd: [], rows: 0 };
   const d04 = wb.Workbook?.WBProps?.date1904 ? 1462 : 0, fix = c => typeof c === 'number' && d04 && c > 20000 ? c + d04 : t24(c); // Excel antiguos de Mac cuentan los días desde 1904
-  const all = wb.SheetNames.map((n, i) => ({ n, hid: !!wb.Workbook?.Sheets?.[i]?.Hidden, ws: wb.Sheets[n], rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }).map(r => Array.from(r, fix)) })).filter(s => s.rows.some(r => r.some(c => c !== '')));
+  const all = wb.SheetNames.map((n, i) => ({ n, hid: !!wb.Workbook?.Sheets?.[i]?.Hidden, ws: wb.Sheets[n], rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }).map(r => Array.from(r, fix)) })).filter((s, i, a) => s.rows.some(r => r.some(c => c !== '')) && !(a.length > 1 && norm(s.n) === 'instrucciones'));
   const def = s => !s.hid && !OLDSH.test(low(s.n)), any = all.some(def), on = s => pick[s.n] ?? (def(s) || !any);
   for (const s of all) out.sheets.push(s.info = { n: s.n, on: on(s), hid: s.hid, k: '', c: 0 });
   const sheets = all.filter(on);
@@ -309,7 +309,7 @@ function readSheet(s, out, ctx, dc, force) {
   // Con mucho texto de presentación, la cabecera puede estar más abajo: solo vale si es clara (fecha u hora, y tres columnas conocidas)
   if (hi < 0 && gi < 0) for (let i = 15; i < Math.min(60, rows.length); i++) { const h = rows[i].map(norm), n = FIELDS.filter(([, al]) => h.some(x => al.includes(x))).map(x => x[0]); if (n.length >= 3 && n.includes('title') && (n.includes('date') || n.includes('time'))) { hi = i; map = mapHeaders(rows[i]); break; } }
   if (gi >= 0) { readGrid(rows, ws, gi, ctx, push, out); return 'ok'; }
-  let slots = [], extras = [], hk = '', dayCol = -1, tdCol = -1, hoCol = -1, lm = null; let dayCity = {}; const hot = [], solo = [], r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
+  let slots = [], extras = [], hk = '', dayCol = -1, tdCol = -1, hoCol = -1, moCol = -1, lm = null; let dayCity = {}; const hot = [], solo = [], sinH = [], r0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.r : 0;
   if (hi >= 0) {
     const H = rows[hi], body = rows.slice(hi + 1);
     // Las hojas de gastos se saltan: la app ya no lleva gastos (eso va en otra app)
@@ -323,7 +323,9 @@ function readSheet(s, out, ctx, dc, force) {
       if (map.title != null && map.city == null) { dayCol = map.title; delete map.title; } }
     else slots = [];
     // La hora o la fecha sin nombre reconocible: por el contenido de la columna
-    const free = j => !Object.values(map).includes(j) && !slots.some(x => x[0] === j) && j !== dayCol, share = (j, ok) => { const v = body.map(r => r[j]).filter(c => c !== '' && c != null); return v.length && v.filter(ok).length >= v.length * .6; };
+    // «Momento» y «Hora» en dos columnas (el Excel que prepara la app): manda la hora y, si está vacía, el momento
+    { const N = H.map(norm), m = N.indexOf('momento'), h = N.indexOf('hora'); if (m >= 0 && h >= 0) { moCol = m; map.time = h; } }
+    const free = j => j !== moCol && !Object.values(map).includes(j) && !slots.some(x => x[0] === j) && j !== dayCol, share = (j, ok) => { const v = body.map(r => r[j]).filter(c => c !== '' && c != null); return v.length && v.filter(ok).length >= v.length * .6; };
     for (const f of ['time', 'end']) if (map[f] != null && share(map[f], dateish)) delete map[f]; // «Salida» con fechas (hoteles)
     if (map.time == null) { const j = H.findIndex((_, j) => free(j) && share(j, TIMEISH)); if (j >= 0) map.time = j; }
     if (map.date == null) { const j = H.findIndex((_, j) => free(j) && share(j, v => typeof v !== 'number' || v > 20000) && share(j, v => !!dayLabel(v, { ...ctx }))); if (j >= 0) map.date = j; }
@@ -365,6 +367,12 @@ function readSheet(s, out, ctx, dc, force) {
     seen = true;
     const o = {}; for (const f in map) o[f] = r[map[f]];
     const d = parseDate(o.date, ctx); if (d) { cur = d; ctx.last = d; }
+    // En ese Excel, un hueco sin rellenar (solo fecha, momento y ciudad) no es una parada
+    let hueco = false; if (moCol >= 0) { const v = k => cellTxt(o[k]), mo = cellTxt(r[moCol]), mk = low(mo); hueco = v('time') === '';
+      if (!v('title')) { if (v('address')) o.title = v('address'); else { if (v('time') || v('notes') || v('ref')) { out.rows++; out.lost.push('«' + cs.map(c => c[1] === map.time && parseTime(c[0]) || (c[1] === map.date ? shortD(cur || today()) : cellTxt(c[0]))).join(' · ').slice(0, 90) + '», le falta la actividad (fila ' + (r0 + i + 1) + ')'); } return; } }
+      if (hueco) o.time = TIMEISH(mo) ? mo : '';
+      if (!v('type')) o.type = /^(comida|cena|desayuno|almuerzo)/.test(mk) ? 'comida' : /^(alojamiento|hotel)/.test(mk) ? 'hotel' : /^(ida|vuelta|traslado)/.test(mk) && guessType(v('title')) === 'visita' ? 'otro' : '';
+      if (hueco && /^(ida|traslado)/.test(mk)) sinH.push([cur, v('title')]); }
     const n0 = out.stops.length, t0 = out.todos.length, tag = 'fila ' + (r0 + i + 1) + (out.sheets.filter(x => x.on).length > 1 ? ' de «' + s.n + '»' : ''), txt = cs.map(c => cellTxt(c[0])).join(' · ').slice(0, 90); out.rows++;
     if (!d && String(o.date ?? '').trim() && /\d/.test(String(o.date))) out.odd.push('No entiendo la fecha «' + cellTxt(o.date) + '» (' + tag + ')');
     if (typeof o.time === 'number' && o.time > 1 && o.time < 24 && o.time % 1 === .5) out.odd.push('La hora «' + String(o.time).replace('.', ',') + '» la leo como las ' + parseTime(o.time) + ' (' + tag + ')');
@@ -373,13 +381,14 @@ function readSheet(s, out, ctx, dc, force) {
     const dv = dayCol >= 0 ? cellTxt(r[dayCol]) : '', dp = placeOf(dv);
     const ho = hoCol >= 0 ? cellTxt(r[hoCol]).split(/\r?\n/)[0].trim() : ''; const hx = hoCol >= 0 ? cellTxt(r[hoCol]) : '', noH = /^(no|ninguno|casa|en casa|avion|vuelo|tren|bus|barco|ferry|en ruta|pendiente|vuelta|fin)\b|^(sin|por) /.test(low(ho)); if (ho && cur && ho.length > 2 && !noH) hot.push({ d: cur, t: ho, n: hx.split(/\r?\n/).slice(1).join('\n').trim(), c: String(o.city || '') || dp || sec?.city || '' });
     const base = { ...o, dt: o.date, date: cur, city: (o.city !== '' && o.city != null ? o.city : '') || dp || (dayCity.d === cur ? dayCity.c : '') || sec?.city || '' };
-    const one = (v, extra) => { cellStops(v, slots.length > 0 || o.time == null || o.time === '').forEach((c, k) => push({ ...base, ...extra, title: c.title, notes: [c.notes, ...(k ? [] : [o.notes, dv && !dp ? dv : '', ex])].map(x => String(x ?? '').trim()).filter(Boolean).join('\n') })); };
+    const one = (v, extra) => { cellStops(v, slots.length > 0 || hueco || o.time == null || o.time === '').forEach((c, k) => push({ ...base, ...extra, title: c.title, notes: [c.notes, ...(k ? [] : [o.notes, dv && !dp ? dv : '', ex])].map(x => String(x ?? '').trim()).filter(Boolean).join('\n') })); };
     if (slots.length) { if (map.title != null) one(o.title); for (const [j, tm] of slots) if (r[j] !== '' && r[j] != null) one(r[j], { time: tm }); }
     else one(o.title);
     // Fila sin actividad pero con sitio: el sitio es la parada si trae hora o si ese día no tiene ninguna otra
     if (out.stops.length === n0) { const p = cellTxt(o.address) || cellTxt(o.city); if (p && cellTxt(o.time)) push({ ...base, title: p }); else if (p && cur) { solo.push({ ...base, title: p }); if (cellTxt(o.city)) dayCity = { d: cur, c: cellTxt(o.city) }; } else if (cs.some(([c, j]) => j !== map.date && j !== hoCol && typeof c === 'string' && /[a-zà-ÿ]{3}/i.test(c))) out.lost.push('«' + txt + '» (' + tag + ')'); }
     if (tdCol >= 0) { const v = cellTxt(r[tdCol]); if (v.length > 3 && !/^(si|no|ok|hecho|nada|ninguno|-)$/.test(norm(v))) { const ti = String(o.title ?? '').split(/\r?\n/)[0].trim(), x = todoOf([low(v).includes(low(ti)) || !ti ? v : v + ' · ' + ti], 'antes', out.meta.people); if (x) out.todos.push(x); } } });
   endSec();
+  for (const [d, t] of sinH) if (out.stops.some(y => y.date === d && y.time)) out.odd.push('«' + t + '» no tiene hora: saldrá al final del ' + shortD(d));
   for (const x of solo) if (!out.stops.some(y => y.date === x.date)) push(x);
   let ph = ''; for (const x of hot) { if (norm(x.t) === ph) continue; ph = norm(x.t); if (!out.stops.some(y => y.date === x.d && norm(y.title).includes(ph))) push({ title: x.t, date: x.d, city: x.c, type: 'hotel', notes: x.n }); }
   return 'ok'; }
@@ -1412,7 +1421,7 @@ async function readFile(f) {
     else { await loadLib('lib/xlsx.full.min.js');
       const wb = ['csv', 'tsv'].includes(ext) ? XLSX.read(txtOf(await f.arrayBuffer()), { type: 'string', raw: true }) : XLSX.read(await f.arrayBuffer(), { type: 'array' });
       r = parseBook(wb); r.wb = wb; r.file = f.name; r.name = r.meta.name || f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '); }
-    if (!r.stops.length && !r.todos.length && !(r.sheets?.length > 1)) throw new Error('No encontré filas de itinerario. Revisa los nombres de columna o usa la plantilla.');
+    if (!r.stops.length && !r.todos.length && !(r.sheets?.length > 1)) throw new Error('No encontré filas de itinerario. Revisa los nombres de columna o usa «Preparar mi Excel».');
     showPrev(r); }
   catch (e) { pv.innerHTML = '<div class="prev"><b>No se pudo importar.</b> ' + esc(e.message || 'Formato no válido') + '</div>'; } }
 // Lo dudoso, a la vista antes de crear el viaje: filas que no se han leído, fechas y horas que no se entienden
@@ -1422,7 +1431,7 @@ function revisa(r) {
   return '<div class="note pvw"><div><b>Revisa esto en tu archivo</b><ul>' + li(xs.slice(0, 5)) + '</ul>' + (xs.length > 5 ? '<details><summary>Ver ' + (xs.length - 5) + ' más</summary><ul>' + li(xs.slice(5, 60)) + '</ul></details>' : '') + '</div></div>'; }
 // Con varias hojas, cuáles se importan. Las ocultas, las descartadas y las de gastos salen sin marcar
 function hojas(r) {
-  const xs = r.sheets || []; if (xs.length < 2) return '';
+  const xs = r.sheets || []; if (xs.length < 2 || xs.every(s => s.on) && xs.filter(s => !s.k).length < 2) return ''; // «Viaje», «Itinerario» y «Lista»: nada que elegir
   return '<fieldset class="pvh"><legend>Hojas del archivo</legend>' + xs.map((s, i) => '<label class="tog"><input type="checkbox" data-hoja="' + i + '"' + (s.on ? ' checked' : '') + '><span>' + esc(s.n) + '<small>' + esc([s.hid ? 'oculta' : '', s.k === 'gastos' ? 'parece de gastos' : s.k === 'datos' ? 'datos del viaje' : '', s.on && s.k !== 'datos' ? s.c + (s.k === 'lista' ? ' para la Lista' : s.c === 1 ? ' parada' : ' paradas') : ''].filter(Boolean).join(' · ')) + '</small></span></label>').join('') + '</fieldset>'; }
 const moveDays = (r, k) => { for (const x of r.stops) if (x.date) x.date = addD(x.date, k); for (const x of r.diary || []) { const d = addD(x.date, k); x.id = x.id.replace(x.date, d); x.date = d; } };
 function showPrev(r) {
@@ -1532,6 +1541,76 @@ function bookOf(t) {
   if (td.length) { const g = XLSX.utils.aoa_to_sheet([['Cuándo', 'Tarea', 'Para', 'Hecho'], ...td.slice().sort((a, b) => phOf(a).localeCompare(phOf(b)) || (a.at || 0) - (b.at || 0)).map(x => [TPH[phOf(x)], x.text, x.who || '', x.done ? 'sí' : ''])]);
     g['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 12 }, { wch: 7 }]; XLSX.utils.book_append_sheet(wb, g, 'Lista'); }
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }); }
+/* ---------- preparar mi Excel ---------- */
+// Un Excel a medida: todos los días con su fecha y su ciudad, la ida, la vuelta y huecos por rellenar. Al importarlo, los huecos vacíos no cuentan.
+const TMODE = { vuelo: ['Avión', 'Vuelo'], tren: ['Tren', 'Tren'], bus: ['Autobús', 'Bus'], coche: ['Coche', 'Coche'], otro: ['Otro', 'Viaje'] };
+// o: { from, start, end, mode, cities: [{ name, n (noches) }] } (la última ciudad se queda con las noches que sobran) → [{ d, day, mo, t, c, top }]
+function tplRows(o) {
+  const N = diffD(o.start, o.end), out = [], at = []; let k = 0; for (const c of o.cities) { at.push(k); k += c.n; }
+  const verb = TMODE[o.mode][1], last = o.cities.length - 1;
+  for (let i = 0; i <= N; i++) { let j = 0; while (j < last && at[j + 1] <= i) j++;
+    const here = o.cities[j].name, move = j > 0 && at[j] === i, d = addD(o.start, i); let top = true;
+    const add = (mo, t = '', c = here) => { out.push({ d, day: i, mo, t, c, top }); top = false; };
+    if (!i) add('Ida', verb + ' ' + o.from + ' → ' + here);
+    add('Mañana', '', move ? o.cities[j - 1].name : here); if (move) add('Traslado'); add('Comida'); add('Tarde');
+    if (i === N) add('Vuelta', verb + ' ' + here + ' → ' + o.from);
+    else { add('Cena'); if (!i || move) add('Alojamiento'); } }
+  return out; }
+// SheetJS no escribe colores, listas ni filas fijas, así que este libro se escribe a mano: hojas → [{ name, cols, rows: [[celda]] , fix, dv }]
+// celda: texto, número o { v, s } (s: estilo de cellXfs). dv: [rango, 'opción,opción']
+async function writeBook(sheets) {
+  const x = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), HD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/', M = 'xmlns="' + NS + 'spreadsheetml/2006/main"';
+  const ss = new Map(); let uses = 0; const si = t => { uses++; if (!ss.has(t)) ss.set(t, ss.size); return ss.get(t); }, z = new JSZip();
+  sheets.forEach((h, k) => z.file('xl/worksheets/sheet' + (k + 1) + '.xml', HD + '<worksheet ' + M + '><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView' + (k ? '' : ' tabSelected="1"') + ' workbookViewId="0">' + (h.fix ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' : '') + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>' +
+    h.cols.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols><sheetData>' + h.rows.map((r, i) => '<row r="' + (i + 1) + '">' + r.map((c, j) => { const { v = '', s = 0 } = c && typeof c === 'object' ? c : { v: c }, a = ' r="' + String.fromCharCode(65 + j) + (i + 1) + '" s="' + s + '"';
+      return v === '' ? '<c' + a + '/>' : typeof v === 'number' ? '<c' + a + '><v>' + v + '</v></c>' : '<c' + a + ' t="s"><v>' + si(v) + '</v></c>'; }).join('') + '</row>').join('') + '</sheetData>' +
+    (h.dv ? '<dataValidations count="' + h.dv.length + '">' + h.dv.map(([q, l]) => '<dataValidation type="list" allowBlank="1" sqref="' + q + '"><formula1>"' + x(l) + '"</formula1></dataValidation>').join('') + '</dataValidations>' : '') + '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/></worksheet>'));
+  z.file('xl/sharedStrings.xml', HD + '<sst ' + M + ' count="' + uses + '" uniqueCount="' + ss.size + '">' + [...ss.keys()].map(t => '<si><t xml:space="preserve">' + x(t) + '</t></si>').join('') + '</sst>');
+  // Estilos: 0 normal, 1 cabecera, 2–17 días (franja de color × primera fila del día × fecha, momento, texto, hora), 18 título, 19 texto con saltos
+  const xf = (f, fi, b, n, al = '') => '<xf numFmtId="' + n + '" fontId="' + f + '" fillId="' + fi + '" borderId="' + b + '" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"' + al + '/></xf>';
+  const day = []; for (const b of [0, 1]) for (const t of [0, 1]) day.push(xf(t ? 1 : 3, b ? 3 : 0, t ? 2 : 1, 164, ' horizontal="left"'), xf(3, b ? 3 : 0, t ? 2 : 1, 0), xf(0, b ? 3 : 0, t ? 2 : 1, 0, ' wrapText="1"'), xf(0, b ? 3 : 0, t ? 2 : 1, 20, ' horizontal="center"'));
+  const font = (sz, c, bold) => '<font>' + (bold ? '<b/>' : '') + '<sz val="' + sz + '"/><color rgb="FF' + c + '"/><name val="Calibri"/><family val="2"/></font>', fill = c => '<fill><patternFill patternType="solid"><fgColor rgb="FF' + c + '"/><bgColor indexed="64"/></patternFill></fill>', line = (t, w, c) => '<' + t + ' style="' + w + '"><color rgb="FF' + c + '"/></' + t + '>';
+  z.file('xl/styles.xml', HD + '<styleSheet ' + M + '><numFmts count="1"><numFmt numFmtId="164" formatCode="[$-C0A]ddd dd/mm/yyyy"/></numFmts><fonts count="5">' + font(11, '0E1430') + font(11, '0E1430', 1) + font(11, 'FFFFFF', 1) + font(11, '596181') + font(16, '2340D8', 1) + '</fonts>' +
+    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' + fill('2340D8') + fill('EEF1FD') + '</fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/>' + line('bottom', 'hair', 'C5CBE0') + '<diagonal/></border><border><left/><right/>' + line('top', 'medium', '2340D8') + line('bottom', 'hair', 'C5CBE0') + '<diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="20">' + xf(0, 0, 0, 0) + xf(2, 2, 0, 0) + day.join('') + xf(4, 0, 0, 0) + xf(0, 0, 0, 0, ' wrapText="1"') + '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+  z.file('xl/workbook.xml', HD + '<workbook ' + M + ' xmlns:r="' + NS + 'officeDocument/2006/relationships"><sheets>' + sheets.map((h, i) => '<sheet name="' + x(h.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>');
+  const R = NS + 'officeDocument/2006/relationships/', rel = a => HD + '<Relationships xmlns="' + NS + 'package/2006/relationships">' + a.map(([t, f], i) => '<Relationship Id="rId' + (i + 1) + '" Type="' + R + t + '" Target="' + f + '"/>').join('') + '</Relationships>', CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  z.file('xl/_rels/workbook.xml.rels', rel([...sheets.map((_, i) => ['worksheet', 'worksheets/sheet' + (i + 1) + '.xml']), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml']])); z.file('_rels/.rels', rel([['officeDocument', 'xl/workbook.xml']]));
+  z.file('[Content_Types].xml', HD + '<Types xmlns="' + NS + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + [['workbook', 'sheet.main'], ...sheets.map((_, i) => ['worksheets/sheet' + (i + 1), 'worksheet']), ['styles', 'styles'], ['sharedStrings', 'sharedStrings']].map(([f, t]) => '<Override PartName="/xl/' + f + '.xml" ContentType="' + CT + t + '+xml"/>').join('') + '</Types>');
+  return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }); }
+function tplBook(o) {
+  const day = tplRows(o), h = a => a.map(v => ({ v, s: 1 })), ser = d => Math.round((Date.UTC(...d.split('-').map((n, i) => +n - (i === 1))) - Date.UTC(1899, 11, 30)) / 864e5);
+  return writeBook([
+    { name: 'Itinerario', fix: 1, cols: [16, 13, 8, 8, 36, 17, 28, 34, 16], rows: [h(['Fecha', 'Momento', 'Hora', 'Hasta', 'Actividad', 'Ciudad', 'Dirección', 'Notas', 'Reserva']), ...day.map(r => { const s = 2 + (r.day % 2) * 8 + (r.top ? 4 : 0);
+      return [{ v: ser(r.d), s }, { v: r.mo, s: s + 1 }, { s: s + 3 }, { s: s + 3 }, { v: r.t, s: s + 2 }, { v: r.c, s: s + 2 }, { s: s + 2 }, { s: s + 2 }, { s: s + 2 }]; })], dv: [['B2:B' + (day.length + 200), 'Ida,Mañana,Comida,Tarde,Cena,Alojamiento,Traslado,Vuelta']] },
+    { name: 'Lista', fix: 1, cols: [18, 44, 16, 9], rows: [h(['Cuándo', 'Tarea', 'Para', 'Hecho']), ...Array(12).fill('Antes de salir'), ...Array(6).fill('Durante el viaje')].map((r, i) => i ? [{ v: r, s: 3 }, { s: 4 }, { s: 4 }, { s: 4 }] : r), dv: [['A2:A200', 'Antes de salir,Durante el viaje'], ['D2:D200', 'sí']] },
+    { name: 'Viaje', cols: [16, 50], rows: [[{ v: 'Nombre', s: 3 }, { v: andList([...new Set(o.cities.map(c => c.name))]), s: 4 }], [{ v: 'Viajeros', s: 3 }, { s: 4 }]] },
+    { name: 'Instrucciones', cols: [90], rows: [{ v: 'Cómo rellenar este Excel', s: 18 }, ...['1. En la hoja «Itinerario», escribe en «Actividad» lo que vais a hacer. Lo que dejes vacío no se importa.', '2. Pon la hora si la sabes (10:30). Si no, la app usa el momento: mañana, comida, tarde o cena.', '3. La ida, la vuelta y los traslados necesitan su hora para salir en su sitio.',
+      '4. En «Alojamiento» pon el nombre del hotel, solo el día que llegáis.', '5. ¿Varias cosas en un mismo momento? Copia la fila entera y pégala debajo, o escribe cada cosa en una línea de la celda.', '6. «Dirección», «Notas» y «Reserva» son opcionales. La dirección ayuda a situar bien el sitio en el mapa.',
+      '7. En «Lista», lo que hay que hacer o llevar. En «Viaje», los nombres de los viajeros separados por comas.', '8. Al terminar, abre la app: Viaje → Importar itinerario. Verás qué ha entendido antes de crear el viaje.'].map(v => ({ v, s: 19 }))].map(c => [c]) }]); }
+function tplForm() {
+  const c = [{ name: '', n: 1 }], C = () => $('#tpC'), val = k => $('#' + k).value.trim();
+  dF.innerHTML = '<h2>Preparar mi Excel</h2><p class="small" style="margin:4px 0 0">Te descargas un Excel con todos los días ya puestos. Lo rellenas y lo importas aquí.</p>' +
+    '<div class="fr"><label class="f">Salís de<input id="tpA" required autocomplete="off" placeholder="Madrid"></label><label class="f">Cómo vais<select id="tpM">' + Object.entries(TMODE).map(([k, v]) => '<option value="' + k + '">' + v[0] + '</option>').join('') + '</select></label></div>' +
+    '<div class="fr fr2"><label class="f">Primer día<input id="tpI" type="date" required></label><label class="f">Último día<input id="tpF" type="date" required></label></div>' +
+    '<div id="tpC"></div><div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="tpAdd"><svg><use href="#i-plus"/></svg>Añadir otra ciudad</button></div>' +
+    '<p class="small" id="tpN" role="status" style="margin:10px 0 0;min-height:1.4em"></p><div class="row" style="margin-top:8px"><button class="btn pri" type="submit" id="tpGo"><svg><use href="#i-down"/></svg>Descargar mi Excel</button><button class="btn" type="button" id="tpX">Cancelar</button></div>';
+  const nn = k => k + (k === 1 ? ' noche' : ' noches'), N = () => { const a = val('tpI'), b = val('tpF'); return a && b ? diffD(a, b) : null; };
+  // Lo que falla, o '' si está bien. La última ciudad se queda con las noches que sobran
+  const bad = () => { const n = N(), used = c.slice(0, -1).reduce((s, x) => s + x.n, 0); if (n == null) return '';
+    return n < 0 ? 'El último día es anterior al primero.' : n >= 90 ? 'El viaje puede durar 90 días como mucho.' : c.length > 1 && c.slice(0, -1).some(x => !(x.n >= 1)) ? 'Pon cuántas noches pasáis en cada ciudad.' : c.length > 1 && n - used < 1 ? 'No caben tantas noches: el viaje tiene ' + nn(n) + '.' : ''; };
+  const note = () => { const n = N(), used = c.slice(0, -1).reduce((s, x) => s + (x.n || 0), 0), b = bad(), el = $('#tpN'); el.textContent = b || (n == null ? '' : (n + 1) + (n ? ' días, ' + nn(n) : ' día')); el.style.color = b ? 'var(--tom)' : '';
+    const r = $('#tpR'); if (r) r.textContent = n == null || b ? 'El resto' : nn(n - used); return b; };
+  const paint = foc => { C().innerHTML = c.map((x, i) => '<div class="tpc' + (c.length > 1 ? ' m' : '') + '"><label class="f">' + (c.length > 1 ? 'Ciudad ' + (i + 1) : 'A dónde vais') + '<input data-c="' + i + '" required autocomplete="off" value="' + esc(x.name) + '" placeholder="' + (i ? 'Florencia' : 'Roma') + '"></label>' +
+      (c.length < 2 ? '' : (i < c.length - 1 ? '<label class="f">Noches<input data-n="' + i + '" type="number" min="1" max="89" inputmode="numeric" required value="' + (x.n || '') + '"></label>' : '<span class="f">Noches<b id="tpR"></b></span>') + '<button class="ib" type="button" data-q="' + i + '" aria-label="Quitar la ciudad ' + (i + 1) + '">×</button>') + '</div>').join('');
+    C().querySelectorAll('[data-c]').forEach(e => { e.oninput = () => { c[e.dataset.c].name = e.value; }; }); C().querySelectorAll('[data-n]').forEach(e => { e.oninput = () => { c[e.dataset.n].n = Math.floor(+e.value) || 0; note(); }; });
+    C().querySelectorAll('[data-q]').forEach(e => { e.onclick = () => { c.splice(+e.dataset.q, 1); paint(0); }; }); $('#tpAdd').hidden = c.length >= 15; note(); if (foc != null) C().querySelector('[data-c="' + foc + '"]')?.focus(); };
+  $('#tpI').onchange = () => { $('#tpF').min = val('tpI'); note(); }; $('#tpF').onchange = note; $('#tpX').onclick = () => dlg.close(); $('#tpAdd').onclick = () => { c.push({ name: '', n: 1 }); paint(c.length - 1); };
+  dF.onsubmit = async e => { e.preventDefault(); if (note()) return; if (!val('tpA') || c.some(x => !x.name.trim())) { $('#tpN').textContent = 'Falta el nombre de alguna ciudad.'; $('#tpN').style.color = 'var(--tom)'; return; }
+    const o = { from: val('tpA'), start: val('tpI'), end: val('tpF'), mode: $('#tpM').value, cities: c.map(x => ({ name: x.name.trim(), n: x.n })) }, b = $('#tpGo'); b.disabled = true;
+    try { await loadLib('lib/jszip.min.js'); saveFile('Itinerario ' + fname(o.cities.map(x => x.name).join(' ')).slice(0, 60) + '.xlsx', await tplBook(o), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); dlg.close(); toast('Excel descargado. Rellénalo e impórtalo aquí.'); }
+    catch (e) { console.warn(e); b.disabled = false; $('#tpN').textContent = 'No se pudo preparar. Revisa la conexión e inténtalo otra vez.'; } };
+  paint(); dlg.showModal(); }
 function icsOf(t) {
   const e = x => String(x || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/[,;]/g, m => '\\' + m);
   const dt = (d, tm) => d.replace(/-/g, '') + (tm ? 'T' + tm.replace(':', '') + '00' : '');
@@ -1566,9 +1645,8 @@ async function download(kind) {
   const say = v => { const el = (dlg.open && $('#arNote')) || (ui.view === 'viaje' && $('#dlNote')); if (el) el.textContent = v; else toast(v); };
   try {
     if (kind === 'book') return openBook();
-    if (kind === 'tpl' || kind === 'xlsx') { await loadLib('lib/xlsx.full.min.js');
-      const src = kind === 'tpl' ? (d => ({ ...d.meta, stops: d.stops.slice(0, 9).map(s => ({ ...s, done: false })), todos: d.todos.slice(0, 6).map(x => ({ ...x, done: false })) }))(sampleData()) : t;
-      saveFile(kind === 'tpl' ? 'plantilla-viaje.xlsx' : base + '.xlsx', new Uint8Array(bookOf(src)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); }
+    if (kind === 'xlsx') { await loadLib('lib/xlsx.full.min.js');
+      saveFile(base + '.xlsx', new Uint8Array(bookOf(t)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); }
     else if (kind === 'ics') saveFile(base + '.ics', icsOf(t), 'text/calendar');
     else if (kind === 'html') saveFile(base + ' (sin conexion).html', htmlOf(t), 'text/html');
     else if (kind === 'json') saveFile(base + '.json', JSON.stringify({ name: t.name, people: t.people, created: t.created, info: t.info || undefined, stops: t.stops, todos: t.todos, diary: t.diary }, null, 1), 'application/json');
@@ -2001,6 +2079,7 @@ document.body.addEventListener('click', e => {
   if (e.target.closest('#geoGo')) return locateAll();
   const im = e.target.closest('[data-imp]'); if (im) { if (im.dataset.imp === 'x') { ui.imp = null; $('#prev').innerHTML = ''; } else applyImport(im.dataset.imp); return; }
   const st = e.target.closest('.stop'); if (st && !e.target.closest('a,button')) return select(st.dataset.id);
+  if (e.target.closest('#tplGo')) return tplForm();
   const dw = e.target.closest('[data-dl]'); if (dw) return download(dw.dataset.dl);
   const pb = e.target.closest('[data-ph]'); if (pb) { const dd = pb.dataset.phday; return openLb(dayPhotos(T, dd), +pb.dataset.ph); }
   if (e.target.closest('#shareGo')) return moveToCloud();

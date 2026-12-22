@@ -231,6 +231,7 @@ fieldset.who legend{font-size:14px;font-weight:600;padding:0}
 .prev ul{margin:6px 0;padding-left:20px;color:var(--mut);font-size:14px}
 .prev .pvst{margin:10px 0 4px;font-size:14px}.prev .pvst input{max-width:220px}
 .pvw ul{margin:4px 0 0}.pvw{background:color-mix(in srgb,var(--warn) 14%,var(--bg))}.pvw summary{cursor:pointer;font-weight:600;padding:8px 0 0}
+.tpc.m{display:grid;grid-template-columns:1fr 5.5em 44px;gap:0 10px;align-items:end}.tpc span.f b{display:flex;align-items:center;min-height:44px;margin-top:4px}.tpc .ib{margin-bottom:0}
 .pvh{border:0;padding:0;margin:10px 0;display:flex;flex-wrap:wrap;gap:8px}.pvh legend{font-weight:600;font-size:14px;margin-bottom:6px}.pvh .tog{max-width:100%;padding:8px 12px}.pvh .tog span{min-width:0;overflow-wrap:anywhere}.pvh small{display:block;font-weight:400;font-size:13px;color:var(--mut)}
 .pvd{margin:6px 0 12px;font-size:14px}.pvd summary{cursor:pointer;color:var(--blue);font-weight:600;padding:6px 0}
 .pvd ul{list-style:none;padding:0;margin:4px 0 0;max-height:320px;overflow:auto}.pvd li{padding:6px 0;border-top:1px solid var(--line)}.pvd li b{color:var(--ink)}.pvd li span{font-size:13px}
@@ -455,7 +456,8 @@ header{padding-inline:max(16px,4vw)}
             <input class="vh" type="file" id="file" accept=".xlsx,.xls,.ods,.csv,.tsv,.json">
           </label>
           <div id="prev"></div>
-          <div class="row"><button class="btn" data-dl="tpl"><svg><use href="#i-down"/></svg>Descargar plantilla Excel</button></div>
+          <p class="small" style="margin:12px 0 0">¿Aún no lo tienes? Dinos los días y las ciudades y te damos uno listo para rellenar.</p>
+          <div class="row"><button class="btn" id="tplGo"><svg><use href="#i-doc"/></svg>Preparar mi Excel</button></div>
         </div>
         <div class="card" id="setCard"></div>
       </div>
@@ -476,7 +478,7 @@ header{padding-inline:max(16px,4vw)}
           <li>Una sola columna de texto, con la hora delante: «10:00 Museo».</li>
           <li>Para la <b>Lista</b>: una hoja Lista, Equipaje o Preparativos, o dentro del itinerario un título «Antes de salir» o «Durante el viaje» con las cosas debajo. También «Pendiente: comprar entradas» o una columna «Pendiente».</li>
         </ul>
-        <p>Antes de crear el viaje verás qué ha entendido cada día y podrás cambiar la fecha de inicio. Si quieres el formato más seguro, usa la plantilla: una hoja <b>Itinerario</b> y, si quieres, otra <b>Lista</b> con lo que hay que hacer o llevar. Las hojas de gastos no se importan.</p>
+        <p>Antes de crear el viaje verás qué ha entendido cada día y podrás cambiar la fecha de inicio. Lo más seguro es usar <b>Preparar mi Excel</b>, más arriba: trae los días ya puestos y una hoja <b>Lista</b> con lo que hay que hacer o llevar. Las hojas de gastos no se importan.</p>
         <div class="tbl"><table>
           <thead><tr><th>Hoja</th><th>Columnas</th><th>Ejemplo</th></tr></thead>
           <tbody>

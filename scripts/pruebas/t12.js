@@ -176,13 +176,12 @@ const R = []; const ok = (n, c, i = '') => R.push([c ? 'OK ' : 'MAL', n, i]);
   let jsonF, xlsxF;
   await step('descargas', async () => {
     await p.click('nav button[data-v=viaje]'); await p.waitForTimeout(300);
-    xlsxF = await dl('[data-dl="xlsx"]'); const ics = await dl('[data-dl="ics"]'); const html = await dl('[data-dl="html"]'); jsonF = await dl('[data-dl="json"]'); const tpl = await dl('[data-dl="tpl"]');
+    xlsxF = await dl('[data-dl="xlsx"]'); const ics = await dl('[data-dl="ics"]'); const html = await dl('[data-dl="html"]'); jsonF = await dl('[data-dl="json"]');
     const icsT = fs.readFileSync(ics, 'utf8'), htmlT = fs.readFileSync(html, 'utf8'), js = JSON.parse(fs.readFileSync(jsonF, 'utf8'));
     ok('Excel descargado', fs.statSync(xlsxF).size > 5000, path.basename(xlsxF));
     ok('calendario: un evento por parada con fecha', (icsT.match(/BEGIN:VEVENT/g) || []).length === js.stops.filter(s => s.date).length, (icsT.match(/BEGIN:VEVENT/g) || []).length);
     ok('copia HTML con itinerario y lista, sin gastos', /Día 1/.test(htmlT) && /Lista/.test(htmlT) && /☑/.test(htmlT) && !/Gastos/.test(htmlT));
     ok('copia JSON con paradas y lista, sin gastos', js.stops.length >= 29 && js.todos.length === 10 && !js.exps && !js.cur, js.stops.length + ' paradas, ' + js.todos.length + ' cosas');
-    ok('plantilla Excel', fs.statSync(tpl).size > 5000);
   });
   // ---------- álbum
   await step('album', async () => {

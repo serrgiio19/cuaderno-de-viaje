@@ -2,6 +2,12 @@
 
 Lo que cambia en cada versión, en términos de la app. La versión es el número de la caché en `sw.js` (`cdv-shell-vN`).
 
+## Versión 28
+
+- **«Preparar mi Excel»** (en Viaje, sustituye a «Descargar plantilla Excel»): dices desde dónde salís, cómo vais, qué días y a qué ciudades, y te descargas un Excel con todos los días puestos. Trae la ida, la vuelta, el traslado y el alojamiento cuando cambiáis de ciudad, y huecos para mañana, comida, tarde y cena.
+- **Al importarlo**, los huecos vacíos no crean paradas. Si falta la actividad en una fila con datos, o la hora de la ida o de un traslado, avisa.
+- **Vista previa:** solo pregunta por las hojas cuando hay algo que elegir.
+
 ## Versión 27
 
 Solo cambia la importación de Excel. Los viajes ya creados no se tocan.

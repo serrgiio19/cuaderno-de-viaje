@@ -504,8 +504,17 @@ function tripDays(t) { const r = range(t), out = []; if (r) for (let d = r[0]; d
 const dayN = (t, d) => { const r = range(t); return r ? diffD(r[0], d) + 1 : 1; };
 const dayC = (t, d) => !d ? '#7a809b' : DAYC[(dayN(t, d) - 1 + DAYC.length * 50) % DAYC.length];
 const inTrip = (t, d) => { const r = range(t); return !!(r && d && d >= r[0] && d <= r[1]); };
-function nextStop(t) { const td = today(), nm = nowMin(); const st = sortStops(t.stops).filter(s => !s.done && s.date);
-  return st.find(s => s.date === td && (tmin(s.time) ?? 0) >= nm - 90) || st.find(s => s.date === td) || st.find(s => s.date > td) || null; }
+// La parada que toca ahora. Una que ya ha empezado sigue siendo la actual («Ahora») hasta que termina: a su hora de fin o, si no la
+// tiene, a la hora y media o al empezar la siguiente. Un cuarto de hora antes de tener que salir hacia la siguiente, pasa a esa.
+const begun = s => !!s && s.date === today() && tmin(s.time) != null && nowMin() >= tmin(s.time);
+function nextStop(t) {
+  const td = today(), nm = nowMin(), st = sortStops(t.stops).filter(s => !s.done && s.date), hoy = st.filter(s => s.date === td);
+  for (const [i, s] of hoy.entries()) { const a = tmin(s.time); if (a == null || nm < a) return s;
+    const n = hoy.slice(i + 1).find(x => tmin(x.time) > a), e = endOf(s) ? tmin(s.end) + (tmin(s.end) < a ? 1440 : 0) : Math.min(a + 90, n ? tmin(n.time) : 1440);
+    if (nm >= e) continue;
+    const go = n && leaveTo(t, n, true)?.go; if (go != null && nm >= go - 15) continue;
+    return s; }
+  return st.find(s => s.date > td) || null; }
 // Viajeros del viaje (Ajustes) más quien usa este móvil: para repartir las tareas de la lista.
 const people = t => { const p = [...t.people]; if (ME && !p.includes(ME)) p.push(ME); return p; };
 const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1];
@@ -528,15 +537,24 @@ function renderHead() {
     else if (td <= r[1]) pr = '<b>Día ' + (diffD(r[0], td) + 1) + '</b><small>de ' + (diffD(r[0], r[1]) + 1) + '</small>';
     else pr = '<b>Fin</b><small>viaje terminado</small>'; }
   $('#tProg').innerHTML = pr; renderSync(); }
+// Con cobertura mala el móvil cree que tiene conexión: si en 20 s la nube no contesta ni avanza nada, se dice (T.lost).
+const nPh = n => n + (n === 1 ? ' foto' : ' fotos'), noNet = () => T?.where === 'cloud' && (!navigator.onLine || !!T.lost);
+let syTm = 0;
 function renderSync() {
   const el = $('#sync'); if (!T) { el.hidden = true; return; }
-  el.hidden = false; const s = T.sync || {};
+  el.hidden = false; const t = T, s = t.sync || { cache: true }, n = s.fotos || 0, was = noNet(); clearTimeout(syTm);
   let cls = '', txt = 'Sincronizado';
-  if (T.where === 'local') { cls = 'p'; txt = T.sample ? 'Ejemplo, solo en este móvil' : 'Solo en este móvil'; }
-  else if (!navigator.onLine) { cls = 'o'; txt = 'Sin conexión · se guardará al volver'; }
-  else if (s.pending) { cls = 'p'; txt = 'Guardando…'; }
+  if (t.where === 'local') { cls = 'p'; txt = t.sample ? 'Ejemplo, solo en este móvil' : 'Solo en este móvil'; }
+  else {
+    if (!s.pending && !s.cache) { t.syT = 0; t.lost = false; }
+    else { if (!t.syT || n < t.syN) { t.syT = Date.now(); t.lost = false; } else if (Date.now() - t.syT >= 20000) t.lost = true;
+      t.syN = n; if (!t.lost) syTm = setTimeout(renderSync, Math.max(500, t.syT + 20100 - Date.now())); }
+    if (noNet()) { cls = 'o'; txt = n ? nPh(n) + ' esperando conexión' : !navigator.onLine ? 'Sin conexión · se guardará al volver' : s.pending ? 'Sin cobertura · se guardará al volver' : 'Sin cobertura · puede faltar lo último'; }
+    else if (s.pending) { cls = 'p'; txt = n ? 'Subiendo ' + nPh(n) + '…' : 'Guardando…'; }
+    else if (s.cache) { cls = 'p'; txt = 'Conectando…'; }
+    if (noNet() !== was && ui.view === 'album') schedRender(); }
   el.className = 'sync ' + cls; el.lastElementChild.textContent = txt; }
-addEventListener('online', renderSync); addEventListener('offline', renderSync);
+for (const ev of ['online', 'offline']) addEventListener(ev, () => { if (T) T.syT = 0; renderSync(); if (ui.view === 'album') schedRender(); });
 
 /* ---------- map ---------- */
 let map = null, mk = null, arw = null, segs = [], tiles = null, markers = {};
@@ -826,10 +844,12 @@ function legRow(L) {
   return h + '</div>'; }
 // Hora de salir hacia la siguiente parada de hoy: su hora menos el trayecto desde la parada anterior (y el margen
 // para coger un vuelo, tren o bus). Solo con la app abierta: sin servidor no se pueden mandar avisos al móvil.
-function leaveInfo(t) {
-  const nx = nextStop(t), td = today(); if (!nx || nx.date !== td || nx.lat == null || tmin(nx.time) == null) return null;
+function leaveInfo(t) { const nx = nextStop(t); return !nx || nx.date !== today() || begun(nx) ? null : leaveTo(t, nx); }
+function leaveTo(t, nx, noReq) {
+  const td = nx.date; if (nx.lat == null || tmin(nx.time) == null) return null;
   const st = dayStops(t, td), loc = st.filter(s => s.lat != null), from = st.slice(0, st.findIndex(s => s.id === nx.id)).reverse().find(s => s.lat != null) || (loc[0] === nx ? dayBase(t, td, loc).s : null); if (!from) return null;
-  const L = legOf(from, nx); if (!L) return null;
+  if (TRANS.includes(from.type) && km(from, nx) > 20) return null; // un vuelo o tren se ubica en su salida: desde allí el trayecto no vale
+  const L = legOf(from, nx, noReq); if (!L) return null;
   const buf = bufOf(nx), go = L.tp?.arrB && L.tp.go != null ? L.tp.go : tmin(nx.time) - Math.round(L.s / 60) - buf, left = go - nowMin();
   return { nx, from, L, buf, go, left, c: left < 0 ? 'bad' : left <= 15 ? 'warn' : '' }; }
 const hhmm = m => { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
@@ -843,20 +863,29 @@ function endEst(s, n, L) {
   return e > a ? hhmm(e) : ''; }
 // «10:00–12:30» (o «10:00–~12:10» si es estimada; «+1» si acaba al día siguiente)
 // Dónde dormís cada noche, aunque el Excel no lo diga: en el último alojamiento (tipo «Alojamiento») de un check-in.
-// Esa noche no cuenta si hay un check-out, si es el último día (y no hay check-in ese día), si el día acaba con un
-// tren o bus nocturno (su «Termina» es del día siguiente) o si al día siguiente empezáis a más de 60 km (os habéis movido).
+// Esa noche no cuenta si hay un check-out, si es el último día (y no hay check-in ese día), si el día acaba con un tren o bus
+// nocturno (su «Termina» es del día siguiente) o si la pasáis fuera: acabáis el día a más de 60 km (o en un tren) y también empezáis
+// lejos el siguiente. Si después volvéis a la zona antes de cambiar de alojamiento, era una excursión: el hotel sigue siendo el mismo.
 const OUTH = /check.?out|salida del (hotel|alojamiento|apartamento|hostal|airbnb)|dejar (el )?(hotel|alojamiento|apartamento|hostal|airbnb)/i;
+const lugar = s => norm(String(s.title || '').replace(/check.?in|entrada|llegada|registro/ig, '')); // «Check-in Hotel Sol» → «hotelsol»
 let nightsK = '', nightsV = {};
 function nightsOf(t) {
-  const ds = tripDays(t), k = t.id + '|' + t.stops.map(x => [x.date, x.time, x.end, x.type, x.lat, x.lon, x.title].join()).join(';'); if (k === nightsK) return nightsV;
-  const N = {}; let cur = null;
-  ds.forEach((d, i) => { const st = dayStops(t, d); let inn = false;
-    for (const x of st) if (x.type === 'hotel' && x.lat != null) { if (OUTH.test(x.title)) cur = null; else { cur = x; inn = true; } }
+  const ds = tripDays(t), k = t.id + '|' + t.stops.map(x => [x.date, x.time, x.end, x.type, x.lat, x.lon, x.title, x.city].join()).join(';'); if (k === nightsK) return nightsV;
+  const N = {}, days = ds.map(d => dayStops(t, d)), far = (h, x) => !!x && km(h, x) > 60; let cur = null;
+  // ¿Se vuelve a la zona de «h» desde el día «i», antes de llegar a otro alojamiento?
+  const back = (h, i) => { for (const x of days.slice(i).flat()) { if (x.lat != null ? !far(h, x) : x.type === 'hotel' && OUTH.test(x.title)) return true; if (x.type === 'hotel' && !OUTH.test(x.title)) return false; } return false; };
+  ds.forEach((d, i) => { const st = days[i]; let inn = false;
+    for (const x of st) if (x.type === 'hotel') { if (OUTH.test(x.title)) cur = null; else if (x.lat != null) { cur = x; inn = true; }
+      else if (cur && lugar(x) !== lugar(cur) && (/check.?in/i.test(x.title) || norm(x.city) && norm(cur.city) && norm(x.city) !== norm(cur.city))) cur = null; } // otro alojamiento, sin ubicar: ya no es el de antes
     if (!cur) return;
-    const last = st[st.length - 1], nx = ds[i + 1] ? dayStops(t, ds[i + 1]).find(x => x.lat != null) : null;
-    if ((i === ds.length - 1 && !inn) || (last && TRANS.includes(last.type) && endOf(last) && tmin(last.end) < tmin(last.time)) || (nx && km(cur, nx) > 60)) { cur = null; return; }
-    N[d] = cur; });
+    const last = st[st.length - 1], loc = st.filter(x => x.lat != null), nx = days[i + 1]?.find(x => x.lat != null);
+    if ((i === ds.length - 1 && !inn) || (last && TRANS.includes(last.type) && endOf(last) && tmin(last.end) < tmin(last.time))) { cur = null; return; }
+    const out = far(cur, nx) && (far(cur, loc[loc.length - 1]) || TRANS.includes(last?.type)); // ni acabáis el día cerca ni empezáis cerca el siguiente
+    if (!out) N[d] = cur;
+    if (far(cur, nx) && !back(cur, i + 1)) cur = null; });
   nightsK = k; nightsV = N; return N; }
+// Alojamientos sin ubicación: sin ella, los días no pueden salir de allí ni volver
+const hotelNa = t => sortStops(t.stops).filter(s => s.type === 'hotel' && s.lat == null && s.date && !OUTH.test(s.title));
 // Principio y final de un día en el alojamiento: «s», el de la noche anterior (de donde salís), y «e», el de esa noche
 // (adonde volvéis). No se ponen si la primera o la última parada ya es ese sitio. Son paradas «de mentira» (virt).
 function dayBase(t, d, loc) {
@@ -883,11 +912,12 @@ function renderChips() {
 function notes() {
   const t = T, td = today(); let h = '';
   if (t.sample) h += '<div class="note"><span><b>Viaje de ejemplo.</b> Crea o importa el tuyo en la pestaña Viaje.</span><button class="btn sm pri" data-go="viaje">Empezar</button></div>';
-  const na = t.stops.filter(s => s.lat == null).length;
-  if (na) h += '<div class="note"><span><b>' + na + (na === 1 ? ' parada sin ubicación.' : ' paradas sin ubicación.') + '</b> La app puede buscarlas por su nombre.</span><button class="btn sm" id="geoGo">Ubicar en el mapa</button></div>';
-  const nx = nextStop(t), r = range(t), li = leaveInfo(t);
+  const r = range(t), hn = r && td <= r[1] ? hotelNa(t) : [], h1 = hn.find(s => !ui.day || s.date === ui.day), na = t.stops.filter(s => s.lat == null).length;
+  if (h1) h += '<div class="note"><span><b>«' + esc(h1.title) + '» no tiene ubicación.</b> Ponla para que los días salgan de vuestro alojamiento y vuelvan a él.</span><button class="btn sm" data-edit="' + esc(h1.id) + '">Ponerla</button></div>';
+  if (na && !(h1 && na === hn.length)) h += '<div class="note"><span><b>' + na + (na === 1 ? ' parada sin ubicación.' : ' paradas sin ubicación.') + '</b> La app puede buscarlas por su nombre.</span><button class="btn sm" id="geoGo">Ubicar en el mapa</button></div>';
+  const nx = nextStop(t), li = leaveInfo(t);
   // Hoy, con hora de salir, el aviso sale también en el propio día: es lo primero que se ve al abrir la app
-  if (nx && r && td >= r[0] && (!ui.day || ui.day !== nx.date || li && li.nx === nx)) h += '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">Siguiente:</b> <b>' + esc((nx.date !== td ? shortD(nx.date) + ' ' : '') + (nx.time || '')) + ' ' + esc(nx.title) + '</b>' + (li && li.nx === nx ? ' <span class="lv ' + li.c + '">' + esc(lvText(li, true)) + '</span>' : '') + '</span><a class="btn sm tom" target="_blank" rel="noopener" href="' + esc(gmaps(nx)) + '">Cómo llegar</a></div>';
+  if (nx && r && td >= r[0] && (!ui.day || ui.day !== nx.date || li && li.nx === nx)) h += '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">' + (begun(nx) ? 'Ahora' : 'Siguiente') + ':</b> <b>' + esc((nx.date !== td ? shortD(nx.date) + ' ' : '') + (nx.time || '')) + ' ' + esc(nx.title) + '</b>' + (li && li.nx === nx ? ' <span class="lv ' + li.c + '">' + esc(lvText(li, true)) + '</span>' : '') + '</span><a class="btn sm tom" target="_blank" rel="noopener" href="' + esc(gmaps(nx)) + '">Cómo llegar</a></div>';
   const pend = (t.todos || []).filter(x => !x.done && x.ph !== 'durante').length;
   if (pend && (!r || td < r[0])) h += '<div class="note"><span><b>Antes de salir:</b> ' + pend + (pend === 1 ? ' cosa pendiente' : ' cosas pendientes') + ' en la lista.</span><button class="btn sm" data-go="lista">Ver la lista</button></div>';
   return h; }
@@ -920,7 +950,7 @@ function renderDay() {
     if (legs[s.id]) h += legRow(legs[s.id]);
     h += '<div class="stop' + (s.done ? ' dn' : '') + (isN ? ' nx' : '') + (s.id === ui.sel ? ' sel' : '') + '" data-id="' + s.id + '" tabindex="0">' +
       '<div class="tm">' + esc(s.time || '—') + (en ? '<small>' + esc(en) + (tmin(en) < tmin(s.time) ? ' +1' : '') + '</small>' : es ? '<small class="est" title="Hora aproximada de terminar: cuando toca ir a la siguiente parada">~' + esc(es) + '</small>' : '') + '</div><div class="rail"><div class="dot' + (s.lat == null ? ' na' : '') + '" style="--c:' + col + '" title="' + esc(TYPES[s.type] || '') + '">' + (s.lat == null ? '?' : j + 1) + '</div></div>' +
-      '<div>' + (isN ? '<span class="nxl">Siguiente</span>' : '') + '<h3>' + ico(s.type) + esc(s.title) + '</h3>' + (li && li.nx.id === s.id ? '<span class="lv ' + li.c + '"><svg><use href="#i-' + MODES[li.L.mode][1] + '"/></svg>' + esc(lvText(li)) + '</span>' : '') +
+      '<div>' + (isN ? '<span class="nxl">' + (begun(s) ? 'Ahora' : 'Siguiente') + '</span>' : '') + '<h3>' + ico(s.type) + esc(s.title) + '</h3>' + (li && li.nx.id === s.id ? '<span class="lv ' + li.c + '"><svg><use href="#i-' + MODES[li.L.mode][1] + '"/></svg>' + esc(lvText(li)) + '</span>' : '') +
       '<p>' + esc([s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' <span class="tag">' + esc(s.ref) + '</span>' : '') + '</p>' + (s.notes ? '<p class="nt">' + esc(s.notes) + '</p>' : '') + (s.docs?.length ? '<div class="dchips">' + docBtns(s) + '</div>' : '') + '</div>' +
       '<div class="acts"><button class="ib' + (s.done ? ' on' : '') + '" data-done="' + s.id + '" aria-label="' + (s.done ? 'Marcar como pendiente' : 'Marcar como hecho') + '" aria-pressed="' + !!s.done + '"><svg><use href="#i-check"/></svg></button><button class="ib" data-edit="' + s.id + '" aria-label="Editar parada"><svg><use href="#i-edit"/></svg></button></div></div>'; });
   if (B.e) h += (Le ? legRow(Le) : '') + base(B.e, false);
@@ -1043,6 +1073,7 @@ function renderAlbum() {
   const rr = range(t), orig = t.photos.filter(keepsOrig).length;
   if (!t.sample && orig && rr && today() > rr[1]) h += '<div class="note"><span><b>' + (t.closed ? 'Hay ' + orig + (orig === 1 ? ' foto nueva' : ' fotos nuevas') + ' en tamaño original.' : '¿Ya habéis vuelto?') + '</b> ' + (t.closed ? 'Pásalas también a tamaño recuerdo para que ocupen menos.' : 'Cierra el viaje: descargas los originales y en la app las fotos se quedan en tamaño recuerdo, ocupando la mitad. Todo lo demás sigue igual.') + '</span><button class="btn sm" id="closeGo">' + (t.closed ? 'Reducir' : 'Cerrar el viaje') + '</button></div>';
   else if (t.closed) h += '<p class="small" style="margin:4px 0 0">Viaje cerrado el ' + esc(longD(t.closed)) + ': las fotos están en tamaño recuerdo.</p>';
+  const nw = noNet() && t.sync?.fotos; if (nw) h += '<div class="note"><span><b>' + nPh(nw) + ' esperando conexión.</b> ' + (nw === 1 ? 'Está guardada en este móvil y se subirá sola' : 'Están guardadas en este móvil y se subirán solas') + ' cuando haya cobertura y tengas la app abierta.</span></div>';
   if (t.where === 'cloud') h += spaceNote();
   if (t.where === 'local' && !t.sample) h += '<div class="note"><span>Este viaje está solo en este móvil. <b>Compártelo</b> para que los demás vean y suban fotos.</span><button class="btn sm" data-go="viaje">Compartir</button></div>';
   if (!n) h += '<div class="empty"><h2>Aún no hay fotos</h2><p>Sube las primeras: cada foto se coloca en el día del viaje en que se hizo.</p></div>';
@@ -1093,7 +1124,7 @@ async function uploadPhotos(files, forced) {
       if (T === t) put('photos', p); else stores[t.where].set('trips/' + t.id + '/photos/' + p.id, p).catch(wErr); // aunque hayas abierto otro viaje, la foto va al suyo
       ok++;
     } catch (e) { console.warn(e); toast('No se pudo subir «' + f.name + '»'); } finally { D?.free(); } }
-  const msg = (ok ? (ok === 1 ? '1 foto subida' : ok + ' fotos subidas') : '') + (noDay ? ' · ' + noDay + ' sin fecha: ábrelas para elegir el día' : '') + (outside ? ' · ' + outside + ' de fuera de las fechas del viaje' : '');
+  const msg = (ok ? (T === t && noNet() ? (ok === 1 ? '1 foto guardada: se subirá' : ok + ' fotos guardadas: se subirán') + ' al volver la conexión' : ok === 1 ? '1 foto subida' : ok + ' fotos subidas') : '') + (noDay ? ' · ' + noDay + ' sin fecha: ábrelas para elegir el día' : '') + (outside ? ' · ' + outside + ' de fuera de las fechas del viaje' : '');
   setTimeout(() => { if (st()) st().textContent = msg; if (msg) toast(msg.replace(/^ · /, '')); }, 60); }
 const fullCache = new Map(); // las últimas 60 fotos grandes vistas (más llenarían la memoria del móvil)
 function fullKeep(id, s) { fullCache.delete(id); fullCache.set(id, s); if (fullCache.size > 60) fullCache.delete(fullCache.keys().next().value); }
@@ -1102,6 +1133,12 @@ async function fullOf(p) {
   if (p.arch && p.arch !== 2) return imgSrc(p.thumb); // archivada en una versión antigua: solo queda la miniatura
   const d = await ST().getFull(T.id, p.id).catch(() => null); const s = imgSrc(d?.data) || imgSrc(p.thumb);
   if (d?.data) fullKeep(p.id, s); return s; }
+// La foto original para el zip: '' si en la base de datos no está (nunca llegó a subirse); da error si no se ha podido descargar.
+async function origOf(t, p) {
+  if (fullCache.has(p.id)) return fullCache.get(p.id);
+  const d = await Promise.race([stores[t.where].getFull(t.id, p.id), new Promise((_, ko) => setTimeout(() => ko(new Error('sin respuesta')), 25000))]);
+  const s = imgSrc(d?.data); if (s) fullKeep(p.id, s); return s; }
+const zipOk = new Map(); let onZip = null; // viaje → fotos que iban en el último zip completo; onZip avisa al diálogo «Cerrar el viaje»
 let lbList = [], lbI = 0, lbT = 0;
 function openLb(list, i) {
   lbList = list; lbI = i; const s = $('#lbs');
@@ -1460,11 +1497,18 @@ async function download(kind) {
     else if (kind === 'html') saveFile(base + ' (sin conexion).html', htmlOf(t), 'text/html');
     else if (kind === 'json') saveFile(base + '.json', JSON.stringify({ name: t.name, people: t.people, created: t.created, info: t.info || undefined, stops: t.stops, todos: t.todos, diary: t.diary }, null, 1), 'application/json');
     else if (kind === 'zip') { const ph = sortPhotos(t.photos); if (!ph.length) return say('El álbum está vacío');
-      await loadLib('lib/jszip.min.js'); const z = new JSZip();
+      await loadLib('lib/jszip.min.js'); const z = new JSZip(), miss = [], small = []; let fails = 0;
       for (let i = 0; i < ph.length; i++) { say('Preparando foto ' + (i + 1) + ' de ' + ph.length + '…'); const p = ph[i];
         const folder = !p.date ? 'Sin dia' : inTrip(t, p.date) ? 'Dia ' + pad(dayN(t, p.date)) + ' - ' + p.date : p.date;
-        try { z.file(folder + '/' + pad(i + 1) + (p.by ? ' - ' + fname(p.by) : '') + '.jpg', await dataToBlob(await fullOf(p))); } catch {} }
-      say('Comprimiendo…'); saveFile(base + ' - fotos.zip', await z.generateAsync({ type: 'blob' })); }
+        // Si un original no se puede descargar, va la miniatura con «(en pequeño)» en el nombre, y se avisa. Tras cuatro fallos seguidos no se insiste.
+        const old = p.arch && p.arch !== 2; let s = '';
+        if (!old) try { if (fails > 3) throw new Error('sin conexión'); s = await origOf(t, p); fails = 0; if (!s) small.push(p.id); } catch (e) { console.warn(e); fails++; miss.push(p.id); }
+        const src = s || imgSrc(p.thumb); if (src) z.file(folder + '/' + pad(i + 1) + (p.by ? ' - ' + fname(p.by) : '') + (s || old ? '' : ' (en pequeño)') + '.jpg', await dataToBlob(src)); }
+      say('Comprimiendo…'); saveFile(base + ' - fotos.zip', await z.generateAsync({ type: 'blob' }));
+      if (!miss.length) zipOk.set(t.id, new Set(ph.map(p => p.id)));
+      say(miss.length ? (miss.length === 1 ? 'Falta 1 original' : 'Faltan ' + miss.length + ' originales') + ' de ' + ph.length + ': no se ' + (miss.length === 1 ? 'pudo descargar y va' : 'pudieron descargar y van') + ' en pequeño. Repítelo con mejor conexión.' :
+        'Descargado' + (small.length ? '. ' + nPh(small.length) + ' solo en pequeño: el original no llegó a subirse' : ', con todas las fotos'));
+      onZip?.(miss.length); return; }
     else if (kind === 'photo') { const p = lbList[lbI]; saveFile(base + ' - ' + (p.date || 'foto') + ' ' + (lbI + 1) + '.jpg', await dataToBlob(await fullOf(p))); }
     say('Descargado'); }
   catch (e) { console.warn(e); say(e?.message === 'lib' ? 'No se pudo cargar lo necesario; revisa la conexión.' : 'No se pudo descargar.'); } }
@@ -1766,25 +1810,28 @@ function closeForm() {
   dF.innerHTML = '<h2>Cerrar el viaje</h2><p style="margin-top:0">«' + esc(t.name) + '» se queda en la app tal cual: itinerario, mapa, lista, diario y libro. Solo cambian las fotos: las ' + ph.length + ' se guardan en <b>tamaño recuerdo</b> (bien para verlas en el móvil, el ordenador o el libro) y <b>los originales se quitan ' + (t.where === 'cloud' ? 'de la nube' : 'de este móvil') + '</b>. Se liberan más o menos ' + mb(b * .55) + '.</p>' +
     (r && today() <= r[1] ? '<div class="note"><span><b>El viaje aún no ha terminado.</b> Lo normal es cerrarlo al volver, cuando ya estén todas las fotos.</span></div>' : '') +
     '<ol class="steps"><li><b>Descarga los originales</b> y guarda el zip en un sitio seguro (el ordenador, Google Drive…).<div class="row" style="margin-top:6px"><button type="button" class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar fotos (.zip)</button></div><p class="small" id="arNote" style="margin:4px 0 0"></p></li>' +
-    '<li><label class="tog"><input type="checkbox" id="arOk"> Ya tengo el zip guardado</label></li><li>Las fotos de la nube pasan a tamaño recuerdo. <b>No se puede deshacer.</b></li></ol><p class="small" id="clSt" aria-live="polite"></p>' +
+    '<li><label class="tog"><input type="checkbox" id="arOk"> Ya tengo el zip guardado</label><p class="small" id="arH" style="margin:4px 0 0">Se activa cuando el zip se descarga con todas las fotos.</p></li><li>Las fotos de la nube pasan a tamaño recuerdo. <b>No se puede deshacer.</b></li></ol><p class="small" id="clSt" aria-live="polite"></p>' +
     '<div class="row" style="margin-top:16px"><button class="btn pri" type="submit" id="arGo" disabled>Cerrar el viaje</button><button class="btn" type="button" id="arX">Cancelar</button></div>';
   let busy = false;
+  const ready = () => { const z = zipOk.get(t.id); return !!z && ph.every(p => z.has(p.id)); };
+  const upd = miss => { const ck = $('#arOk'); if (!ck || busy) return; $('#arNote').style.color = miss ? 'var(--tom)' : ''; ck.disabled = !ready(); $('#arH').hidden = ready(); if (ck.disabled) { ck.checked = false; $('#arGo').disabled = true; } };
+  onZip = upd; upd();
   $('#arOk').onchange = e => { $('#arGo').disabled = !e.target.checked; };
   $('#arX').onclick = () => { if (!busy) dlg.close(); };
   dlg.oncancel = e => { if (busy) e.preventDefault(); };
-  dF.onsubmit = async e => { e.preventDefault(); if (!$('#arOk').checked || busy) return;
+  dF.onsubmit = async e => { e.preventDefault(); if (!$('#arOk').checked || busy || !ready()) return;
     if (t.where === 'cloud' && !navigator.onLine) return toast('Hace falta conexión para cerrar el viaje');
     busy = true; $('#arGo').disabled = $('#arX').disabled = $('#arOk').disabled = true;
-    let ok = 0, bad = 0, freed = 0; const el = $('#clSt');
-    for (const p of ph) { el.innerHTML = '<span class="spin"></span> Reduciendo foto ' + (ok + bad + 1) + ' de ' + ph.length + '…';
-      try { const src = fullCache.get(p.id) || imgSrc((await ST().getFull(t.id, p.id))?.data); if (!src) throw new Error('sin original');
+    let ok = 0, bad = 0, lost = 0, freed = 0; const el = $('#clSt');
+    for (const p of ph) { el.innerHTML = '<span class="spin"></span> Reduciendo foto ' + (ok + bad + lost + 1) + ' de ' + ph.length + '…';
+      try { const src = await origOf(t, p); if (!src) { lost++; continue; }
         const im = await shrink(await dataToBlob(src), 1200, .7), s2 = await toData(im.blob);
         if (s2.length < src.length) { await Promise.race([ST().set(P('full', p.id), { data: s2 }), new Promise((_, ko) => setTimeout(() => ko(new Error('sin respuesta')), 30000))]); fullKeep(p.id, s2); bkCache.delete(p.id); freed += src.length - s2.length; put('photos', { ...(t.photos.find(x => x.id === p.id) || p), arch: 2, fz: s2.length, w: im.w, h: im.h }); }
         else put('photos', { ...(t.photos.find(x => x.id === p.id) || p), arch: 2, fz: src.length });
         ok++; } catch (err) { console.warn(err); bad++; } }
     busy = false; dlg.oncancel = null; dlg.close();
     if (ok) { t.closed = today(); if (T === t) saveMeta(); listUp(t.id, { closed: t.closed }); }
-    toast(ok ? 'Viaje cerrado: ' + ok + (ok === 1 ? ' foto en tamaño recuerdo' : ' fotos en tamaño recuerdo') + ', unos ' + mb(freed) + ' liberados' + (bad ? '. ' + bad + ' no se pudieron reducir: vuelve a intentarlo' : '') : 'No se pudo reducir ninguna foto: revisa la conexión');
+    toast(ok ? 'Viaje cerrado: ' + ok + (ok === 1 ? ' foto en tamaño recuerdo' : ' fotos en tamaño recuerdo') + ', unos ' + mb(freed) + ' liberados' + (bad ? '. ' + bad + ' no se pudieron reducir: vuelve a intentarlo' : '') : lost && !bad ? 'No hay originales que reducir: esas fotos ya solo están en pequeño' : 'No se pudo reducir ninguna foto: revisa la conexión');
     spaceCheck(); };
   dlg.showModal(); }
 
@@ -1793,7 +1840,11 @@ function setHash() {
   if (!T || ui.pendDay) return;
   const pg = ui.view === 'itinerario' ? (ui.day ? (ui.day === 'none' ? 'sin-fecha' : 'dia-' + dayN(T, ui.day)) : 'resumen') : ui.view;
   const h = '#/' + T.id + '/' + pg;
-  if (location.hash !== h) try { history.replaceState(null, '', h); } catch {} }
+  if (location.hash !== h) try { history.replaceState(null, '', h); } catch {}
+  if (ui.view === 'itinerario' && ui.day === today() && hoyH !== h + ui.day) { hoyH = h + ui.day; lsSet('cdv.hoy', [h, ui.day]); } }
+// Se apunta cuál era la página de «Hoy»: si el navegador la vuelve a abrir otro día, se va al día nuevo y no al de entonces.
+let hoyH = '';
+const oldHoy = () => { const [h, d] = lsGet('cdv.hoy', []); return h === location.hash && d !== today(); };
 function readHash() {
   const m = /^#\/([A-Za-z0-9]{8,40})(?:\/([a-z0-9-]+))?/.exec(location.hash);
   if (!m) return null;
@@ -1830,10 +1881,18 @@ function render() {
   else { renderShare(); renderDl(); if (!document.activeElement?.closest?.('#setF')) renderSettings(); renderTrips(); renderInstall(); renderSpace(); renderAbout(); }
   if (lbList.length && $('#lb').open) { const cur = lbList[lbI]; const nw = T.photos.find(p => p.id === cur?.id); if (nw) lbList[lbI] = nw; }
   spaceCheck(); recMaybe(); setHash(); }
-// Con la app abierta, la «hora de salir» se actualiza sola cada medio minuto (solo la lista, sin mover el mapa)
-let lvKey = '';
-setInterval(() => { if (!T || document.hidden || ui.view !== 'itinerario') return; const li = leaveInfo(T), k = (nextStop(T)?.id || '') + '|' + (li ? li.left : '');
-  if (k !== lvKey) { lvKey = k; if (ui.day) renderDay(); else renderOverview(); drawCard(); } }, 30000);
+// Con la app abierta, cada medio minuto (y al volver a ella) se actualiza sola la «hora de salir», sin mover el mapa, y al cambiar
+// de día pasa de «Hoy» al día nuevo. Si hay algo abierto encima (un formulario, una foto, el libro…), espera a que se cierre.
+let lvKey = '', nxId = '', dayNow = today();
+function tick() {
+  if (!T || document.hidden) return; const td = today();
+  if (td !== dayNow) { if (ui.pick || !$('#book').hidden || document.querySelector('dialog[open]')) return;
+    if (ui.day === dayNow && inTrip(T, td)) { ui.day = td; ui.sel = ui.leg = ui.legOpen = null; $('#listw').scrollTop = 0; }
+    dayNow = td; render(); return; }
+  if (ui.view !== 'itinerario') return; const nx = nextStop(T), li = leaveInfo(T), k = (nx?.id || '') + begun(nx) + '|' + (li ? li.left : '');
+  if (k !== lvKey) { lvKey = k; if (ui.day) renderDay(); else renderOverview(); if (nx?.id !== nxId) { nxId = nx?.id; drawMap(false); } else drawCard(); } }
+setInterval(tick, 30000);
+document.addEventListener('visibilitychange', tick); addEventListener('pageshow', tick);
 
 /* ---------- events ---------- */
 document.querySelector('nav').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && T) go(b.dataset.v); });
@@ -1876,12 +1935,26 @@ document.body.addEventListener('click', e => {
   const o = e.target.closest('[data-open]'); if (o) { const x = LIST.find(y => y.id === o.dataset.open); openTrip(x.id, x.where); go('itinerario'); return; }
   const fg = e.target.closest('[data-forget]'); if (fg) { const id = fg.dataset.forget; LIST = LIST.filter(x => x.id !== id); saveList(); if (T?.id === id) bootTrip(); else renderTrips(); toast('Quitado de este dispositivo; sigue disponible con el enlace'); return; }
   const dl = e.target.closest('[data-del]'); if (dl) {
+    const xc = LIST.find(y => y.id === dl.dataset.del); if (xc?.where === 'cloud') return delForm(xc);
     if (!dl.dataset.sure) { const lb = dl.textContent; dl.dataset.sure = 1; dl.textContent = '¿Seguro?'; dl.style.color = 'var(--tom)'; setTimeout(() => { if (dl.isConnected) { delete dl.dataset.sure; dl.textContent = lb; dl.style.color = ''; } }, 3500); return; }
-    const id = dl.dataset.del, x = LIST.find(y => y.id === id); if (!x) return;
-    LIST = LIST.filter(y => y.id !== id); saveList();
-    stores[x.where]?.deleteTrip(id).catch(err => { console.warn(err); toast('No se pudo borrar del todo'); }); docCacheDrop(id);
-    if (T?.id === id) { unwatch?.(); T = null; bootTrip(); } else renderTrips();
-    toast(x.where === 'cloud' ? 'Viaje borrado para todos' : 'Viaje borrado'); } });
+    if (xc) delTrip(xc); } });
+function delTrip(x) { const id = x.id;
+  LIST = LIST.filter(y => y.id !== id); saveList();
+  stores[x.where]?.deleteTrip(id).catch(err => { console.warn(err); toast('No se pudo borrar del todo'); }); docCacheDrop(id);
+  if (T?.id === id) { unwatch?.(); T = null; bootTrip(); } else renderTrips();
+  toast(x.where === 'cloud' ? 'Viaje borrado para todos' : 'Viaje borrado'); }
+// Borrar un viaje compartido lo quita de los móviles de todos: hay que escribir su nombre (dan igual mayúsculas, acentos y signos)
+function delForm(x) {
+  const name = (x.name || 'Viaje').trim() || 'Viaje', k = v => norm(v) || v.trim();
+  dF.innerHTML = '<h2>Borrar para todos</h2><p style="margin-top:0">«' + esc(name) + '» desaparecerá de los móviles de <b>todos los que tienen el enlace</b>: itinerario, lista, diario y fotos. <b>No se puede deshacer.</b></p>' +
+    '<p class="small">Si solo quieres dejar de verlo tú, cancela y usa «Quitar de aquí».</p>' +
+    '<label class="f">Para borrarlo, escribe el nombre del viaje<input id="dlN" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + esc(name) + '"></label>' +
+    '<div class="row" style="margin-top:16px"><button class="btn tom" type="submit" id="dlGo" disabled>Borrar para todos</button><button class="btn" type="button" id="dlX">Cancelar</button></div>';
+  const okN = () => k($('#dlN').value) === k(name);
+  $('#dlN').oninput = () => { $('#dlGo').disabled = !okN(); };
+  $('#dlX').onclick = () => dlg.close();
+  dF.onsubmit = e => { e.preventDefault(); if (!okN()) return; if (!navigator.onLine) return toast('Hace falta conexión para borrar el viaje para todos'); dlg.close(); delTrip(x); };
+  dlg.showModal(); }
 document.body.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#book').hidden) return closeBook(); if (e.key !== 'Enter') return; const st = e.target.closest?.('.stop,.dcard'); if (st && e.target === st) { e.preventDefault(); st.click(); } });
 function upPick(up) { const f = [...(up.files || [])], v = up.dataset.upday === 'sel' ? ($('#upDay')?.value || ui.upDay || 'auto') : up.dataset.upday; if (f.length) uploadPhotos(f, v === 'auto' ? '' : v); up.value = ''; }
 // Si llega un cambio de otro móvil con el selector de fotos abierto, la pantalla se repinta y ese botón deja de estar en la página:
@@ -1938,7 +2011,7 @@ function bootTrip() {
   const h = readHash();
   // Abierta como app instalada: se abre el viaje del enlace, pero en el día de hoy y no en la página que se guardó al instalar.
   const app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (h) { const e = LIST.find(x => x.id === h.id); openTrip(h.id, e?.where || 'cloud'); if (!app) applyPage(h.pg); }
+  if (h) { const e = LIST.find(x => x.id === h.id), old = oldHoy(); openTrip(h.id, e?.where || 'cloud'); if (!app && !old) applyPage(h.pg); }
   else if (LIST.length) { const x = LIST.slice().sort((a, b) => (b.last || 0) - (a.last || 0))[0]; openTrip(x.id, x.where); }
   else { createTrip(sampleData(), 'local').then(() => go('itinerario')); return; }
   if (T) go(ui.view, false); }

@@ -2,6 +2,17 @@
 
 Lo que cambia en cada versión, en términos de la app. La versión es el número de la caché en `sw.js` (`cdv-shell-vN`).
 
+## Versión 26
+
+Seis cambios que se notan, explicados antes y con el visto bueno del usuario.
+
+- **Aviso de salida:** lo que ya ha empezado sale como «Ahora», sin decir que llegáis tarde. Al terminar (o un cuarto de hora antes de tener que salir) pasa a lo siguiente. Por la noche, lo siguiente es lo de mañana.
+- **Día nuevo:** la app abierta desde ayer pasa sola a «Hoy». Si tienes algo abierto encima (un formulario, una foto), espera a que lo cierres.
+- **«Borrar para todos»:** hay que escribir el nombre del viaje, y hace falta conexión.
+- **Fotos sin conexión:** arriba y en el Álbum, «3 fotos esperando conexión». Ya no pone «Sincronizado» sin cobertura de verdad.
+- **Hotel:** una excursión lejos no lo hace perder. Si no tiene ubicación, avisa y lleva a ponerla.
+- **«Cerrar el viaje»:** no deja cerrar hasta haber descargado el zip con todas las fotos. Si falta algún original, lo dice y va marcado «(en pequeño)».
+
 ## Versión 25
 
 Solo arreglos: no cambia ninguna pantalla ni ningún botón.

@@ -12,7 +12,7 @@ D=$(cd "$(dirname "$0")" && pwd -P); S=$(dirname "$D")
 OUT=${OUT:-/tmp/capturas-pruebas}; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 N=$(nproc 2>/dev/null || echo 2); [ "$N" -ge 4 ] && N=6; N=${A_LA_VEZ:-$N}
 # de más larga a más corta, para aprovechar mejor el tiempo
-TODAS="t12 t20 t23 t12b t22 t14 t25 sw25 t13 rv2 probar_sin_conexion t20b t24 off probar_app t15 probar_lector"
+TODAS="t12 t20 t23 t12b t26 t22 t14 t25 sw25 t13 rv2 probar_sin_conexion t20b t24 off probar_app t15 probar_lector"
 LISTA=${*:-$TODAS}
 [ -f "$D/foto2.jpg" ] || node "$D/generar_fotos.js" || exit 2
 

@@ -52,7 +52,7 @@ export async function localStore() {
     const base = 'trips/' + id;
     const out = { meta: m.get(base) ?? null };
     for (const k of KINDS) out[k] = [...m.entries()].filter(([p]) => p.startsWith(base + '/' + k + '/')).map(([p, v]) => ({ ...v, id: p.split('/').pop() }));
-    for (const cb of ws) { cb.meta(out.meta, false); for (const k of KINDS) cb[k](out[k], false); cb.status?.({ pending: false, offline: false }); }
+    for (const cb of ws) { cb.meta(out.meta, false); for (const k of KINDS) cb[k](out[k], false); cb.status?.({ pending: false, cache: false, fotos: 0 }); }
   }
   const tripOf = p => p.split('/')[1];
   async function set(p, data) {
@@ -101,17 +101,18 @@ export async function cloudStore(config) {
   return {
     kind: 'cloud',
     watchTrip(id, cb) {
-      const pend = {}, cache = {};
-      const status = () => cb.status?.({ pending: Object.values(pend).some(Boolean), offline: Object.values(cache).some(Boolean) && !navigator.onLine });
+      // pending: hay cambios de este móvil sin confirmar; cache: lo que se ve aún no lo ha confirmado la nube; fotos: cuántas quedan por subir
+      const pend = {}, cache = {}; let fotos = 0;
+      const status = () => cb.status?.({ pending: Object.values(pend).some(Boolean), cache: Object.values(cache).some(Boolean), fotos });
       const opts = { includeMetadataChanges: true };
       const un = [F.onSnapshot(F.doc(db, 'trips', id), opts, s => {
         pend.meta = s.metadata.hasPendingWrites; cache.meta = s.metadata.fromCache;
         cb.meta(s.exists() ? s.data() : null, s.metadata.fromCache); status();
       }, e => cb.error?.(e))];
       for (const k of KINDS) un.push(F.onSnapshot(F.collection(db, 'trips', id, k), opts, s => {
-        pend[k] = s.metadata.hasPendingWrites; cache[k] = s.metadata.fromCache;
+        pend[k] = s.metadata.hasPendingWrites; cache[k] = s.metadata.fromCache; if (k === 'photos') fotos = s.docs.filter(d => d.metadata.hasPendingWrites).length;
         cb[k](s.docs.map(d => ({ ...d.data(), id: d.id })), s.metadata.fromCache); status();
-      }, e => cb.error?.(e, k)));
+      }, e => { delete pend[k]; delete cache[k]; cb.error?.(e, k); status(); }));
       return () => un.forEach(u => u());
     },
     // Con caché persistente las escrituras se aplican al momento en local y se envían cuando hay conexión:

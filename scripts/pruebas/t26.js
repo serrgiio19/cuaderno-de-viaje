@@ -8,7 +8,7 @@ const viaje = (stops, x = {}) => ({ cloud: true, trips: [{ id: A, where: 'cloud'
 const DIA = [S('m', D(1), '10:00', 'Museo', 38.711, -9.13), S('c', D(1), '13:30', 'Comida', 38.713, -9.137, { type: 'comida', end: '15:00' }), S('t', D(1), '17:00', 'Torre', 38.692, -9.216), S('p', D(2), '09:30', 'Palacio', 38.70, -9.18), S('z', D(3), '11:00', 'Mercado', 38.71, -9.14)];
 const foto = id => ['trips/' + A + '/photos/' + id, { id, by: 'Luis', date: D(1), time: '', at: 1, caption: '', w: 100, h: 100, fz: 5e5, thumb: IMG }];
 const IMG = 'data:image/jpeg;base64,' + fs.readFileSync(path.join(__dirname, 'foto0.jpg')).toString('base64');
-const nota = p => p.evaluate(() => [...document.querySelectorAll('#iti .note')].map(e => e.textContent).find(x => /Siguiente:|Ahora:/.test(x)) || '').then(clean);
+const nota = p => p.evaluate(() => [...document.querySelectorAll('#iti .note')].map(e => e.textContent).find(x => /^(Siguiente|Ahora)/.test(x)) || '').then(clean);
 const paso30 = p => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))).then(() => p.waitForTimeout(250));
 (async () => { const { ok, paso, abrir, fin } = await require('./comun')(ROOT, OUT);
   await Promise.all([
@@ -18,7 +18,7 @@ const paso30 = p => p.evaluate(() => document.dispatchEvent(new Event('visibilit
     await p.clock.setFixedTime(en(1, 13, 10)); await paso30(p); ok('13:10: la comida es lo siguiente y dice a qué hora salir', /Siguiente.*Comida.*(Salid|Teníais)/.test(await nx()), await nx());
     await p.clock.setFixedTime(en(1, 15, 5)); await paso30(p); ok('15:05, terminada la comida: lo siguiente es la torre, con su hora de salir', /Siguiente.*Torre.*Salid a las/.test(await nx()), await nx());
     await p.clock.setFixedTime(en(1, 17, 10)); await paso30(p); ok('17:10: ahora, la torre', /Ahora.*Torre/.test(await nx()), await nx());
-    await p.clock.setFixedTime(en(1, 23, 0)); await paso30(p); const n = await nota(p); ok('23:00: lo siguiente ya es lo de mañana', /Siguiente: .*09:30 Palacio/.test(n), n); await cap('2-noche'); await ctx.close();
+    await p.clock.setFixedTime(en(1, 23, 0)); await paso30(p); const n = await nota(p); ok('23:00: lo siguiente ya es lo de mañana', /* v29: billete, con el día escrito */ /^Siguiente.*09:30.*Palacio/.test(n), n); await cap('2-noche'); await ctx.close();
     const b = await abrir({ ...viaje([S('m', D(1), '10:00', 'Museo', 38.711, -9.13, { end: '12:00' }), S('k', D(1), '12:20', 'Torre', 38.692, -9.216)]), clock: en(1, 11, 50) }); const t = clean(await b.p.locator('.stop.nx').textContent());
     ok('si hay que salir antes de que termine lo de ahora, avisa a tiempo', /Siguiente.*Torre.*(Salid|Teníais)/.test(t), t); await b.ctx.close();
     const v = await abrir({ ...viaje([S('v', D(1), '08:00', 'Vuelo a Lisboa', 40.49, -3.57, { type: 'vuelo', end: '09:10' }), S('h', D(1), '12:00', 'Mirador', 38.72, -9.13)]), clock: en(1, 9, 30) }); const w = clean(await v.p.locator('.stop.nx').textContent());

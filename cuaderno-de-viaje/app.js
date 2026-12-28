@@ -623,7 +623,8 @@ function renderSync() {
     else if (s.pending) { cls = 'p'; txt = n ? 'Subiendo ' + nPh(n) + '…' : 'Guardando…'; }
     else if (s.cache) { cls = 'p'; txt = 'Conectando…'; }
     if (noNet() !== was && ui.view === 'album') schedRender(); }
-  el.className = 'sync ' + cls; el.lastElementChild.textContent = txt; }
+  el.className = 'sync ' + cls; el.lastElementChild.textContent = txt;
+  for (const x of document.querySelectorAll('.sy2')) { x.className = 'sync sy2 ' + cls; x.lastElementChild.textContent = txt; } }
 for (const ev of ['online', 'offline']) addEventListener(ev, () => { if (T) T.syT = 0; renderSync(); if (ui.view === 'album') schedRender(); });
 
 /* ---------- map ---------- */
@@ -645,7 +646,7 @@ function initMap() {
   map.on('click', e => { if (ui.pick) finishPick(e.latlng); });
   // Si el mapa estaba oculto (se abrió la app en otra pestaña), el encuadre pendiente se hace cuando ya tiene tamaño
   new ResizeObserver(() => { map.invalidateSize(); if (fitLater && map.getSize().x > 0) { const p = fitLater; fitLater = null; fitMap(p === true ? undefined : p); } }).observe($('#map'));
-  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', setTiles);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { setTiles(); schedRender(); });
 }
 function drawMap(fit) {
   if (!map || !T) return; mk.clearLayers(); markers = {};
@@ -747,12 +748,13 @@ function select(id, fromMap) {
   if (fromMap) scrollToStop(id); }
 // Desplaza solo la lista (no la página: scrollIntoView movería también el mapa)
 function scrollToStop(id) {
+  if (ui.big && innerWidth < 900) { lisVe = id; return; }
   const w = $('#listw'), el = w?.querySelector('.stop[data-id="' + id + '"]'); if (!el) return;
   const top = w.scrollTop + el.getBoundingClientRect().top - w.getBoundingClientRect().top - (w.clientHeight - el.offsetHeight) / 2;
   w.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' }); }
 // Al marcar una parada como hecha, el mapa se acerca al tramo que va de ella a la siguiente parada pendiente
 // (aunque esté en el día siguiente), la resalta en la lista y deja a mano su «Cómo llegar».
-function showNextLeg(s) {
+function showNextLeg(s, arriba) { // arriba: se ha marcado en el billete de arriba, que ya enseña lo siguiente: la lista no se mueve
   const all = sortStops(T.stops), i = all.findIndex(x => x.id === s.id);
   const nx = all.slice(i + 1).find(x => !x.done);
   if (!nx) { ui.leg = null; toast('¡Última parada completada!'); return; }
@@ -761,7 +763,7 @@ function showNextLeg(s) {
   ui.sel = nx.id; ui.leg = from ? [from.id, nx.id] : null;
   render(); drawMap(false);
   // después del repintado pendiente, para que no lo interrumpa
-  requestAnimationFrame(() => scrollToStop(nx.id));
+  if (!arriba) requestAnimationFrame(() => scrollToStop(nx.id));
   if (!map) return;
   if (nx.lat == null) { toast('Siguiente: «' + nx.title + '» (sin ubicación en el mapa)'); return; }
   const pts = legOf(from, nx)?.g || [from, nx].filter(x => x && x.lat != null).map(x => [x.lat, x.lon]), dur = reduced() ? 0 : .8;
@@ -770,7 +772,15 @@ function showNextLeg(s) {
   else if (dur) map.flyToBounds(pts, { ...pad, duration: dur }); else map.fitBounds(pts, pad); }
 function startPick(f) { ui.pick = f; $('#pick').hidden = false; $('#pickT').textContent = 'Toca el mapa para situar «' + (f.title || 'la parada') + '»'; $('#mCard').hidden = true; go('itinerario'); if (!ui.big && innerWidth < 900) toggleBig(true); }
 function finishPick(ll) { const f = ui.pick; ui.pick = null; $('#pick').hidden = true; if (ll) { f.lat = Math.round(ll.lat * 1e5) / 1e5; f.lon = Math.round(ll.lng * 1e5) / 1e5; } if (ui.big && innerWidth < 900) toggleBig(false); stopForm(f.id, f); }
-function toggleBig(v) { ui.big = v ?? !ui.big; $('#v-iti').style.setProperty('--mh', ui.big ? '68svh' : '34svh'); }
+// En el móvil el mapa ocupa toda la pantalla y se abre con su botón; al cerrarlo, la lista sigue por donde iba.
+let lisY = 0;
+function toggleBig(v) { const b = v ?? !ui.big, w = $('#listw'); if (b === !!ui.big) return; if (b) lisY = w.scrollTop; ui.big = b; $('#v-iti').classList.toggle('mapa', b);
+  if (!b) { w.scrollTop = lisY; if (lisVe) { const id = lisVe; lisVe = null; scrollToStop(id); } } else document.querySelector('.chip[aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); chipSt(); }
+let lisVe = null; // parada elegida en el mapa: al volver a la lista, se va a ella
+const chipSt = () => { const w = $('#listw'), p = $('#post'); $('#chips').classList.toggle('st', !ui.big && w.scrollTop > p.offsetHeight - 76); };
+$('#listw').addEventListener('scroll', chipSt, { passive: true });
+// Ver una parada en el mapa (o todo el día, sin «id»)
+function verMapa(id) { const s = T.stops.find(x => x.id === id); toggleBig(true); if (!map) return; if (!s) return fitMap(); if (ui.sel !== id) { ui.sel = id; drawMap(false); } if (s.lat != null) map.setView([s.lat, s.lon], Math.max(map.getZoom(), 15)); }
 
 /* ---------- trayectos entre paradas ---------- */
 // Tiempo y ruta por calles entre paradas seguidas de un día, del servidor público de rutas de OpenStreetMap (sin clave).
@@ -906,8 +916,8 @@ function legWarn(L) {
 function legRow(L) {
   const w = legWarn(L), M = MODES[L.mode], id = esc(L.b.id), open = ui.legOpen === L.b.id, tr = L.mode === 'transporte' && !L.ok;
   let h = '<div class="leg' + (w ? ' ' + w.c : '') + '"><button class="lgb" data-legm="' + id + '" aria-expanded="' + open + '" aria-label="Trayecto hasta ' + esc(L.b.title) + ': ' + esc((tr ? 'unos ' : '') + durT(L.s / 60) + ' ' + M[0]) + '. Toca para elegir cómo ir">' +
-    '<span></span><span class="li"><svg><use href="#i-' + M[1] + '"/></svg></span><span class="lx"><b>' + (tr ? '≈ ' : '') + esc(durT(L.s / 60)) + '</b> ' + M[0] + ' · ' + esc(L.tp ? tpSum(L) : distT(L.m)) + (L.ok ? '' : ' <em>aprox.</em>') +
-    (w ? '<span class="lw">' + esc(w.t) + '</span>' : '') + '</span><span class="lsw">' + (open ? 'Cerrar' : 'Cambiar') + '</span></button>';
+    '<span class="li"><svg><use href="#i-' + M[1] + '"/></svg></span><span class="lx"><b>' + (tr ? '≈ ' : '') + esc(durT(L.s / 60)) + '</b> ' + M[0] + ' · ' + esc(L.tp ? tpSum(L) : distT(L.m)) + (L.ok ? '' : ' <em>aprox.</em>') +
+    (w ? '<span class="lw">' + esc(w.t) + '</span>' : '') + '</span><span class="lsw" aria-hidden="true"><svg><use href="#i-r"/></svg></span></button>';
   if (open) h += '<div class="lgo">' + Object.keys(MODES).map(m => { const X = legOf(L.a, L.b, false, m);
       return '<button data-legset="' + id + '" data-mode="' + m + '" aria-pressed="' + (m === L.mode) + '"><svg><use href="#i-' + MODES[m][1] + '"/></svg><b>' + (X ? (m === 'transporte' && !X.ok ? '≈ ' : '') + esc(durT(X.s / 60)) : '—') + '</b><small>' + MODES[m][2] + (X && !X.ok ? ' · aprox.' : '') + '</small></button>'; }).join('') +
     '<a target="_blank" rel="noopener" href="' + esc(gdir(L.a, L.b, L.mode)) + '"><svg><use href="#i-nav"/></svg>' + (L.mode === 'transporte' ? 'Horarios y líneas en Google Maps' : 'Ver la ruta en Google Maps') + '</a>' + (L.mode === 'transporte' ? tpSteps(L) : '') + '</div>';
@@ -970,6 +980,53 @@ function lvText(li, short) {
   if (c === 'warn') return (left === 0 ? 'Salid ya' : 'Salid en ' + left + ' min, a las ' + hhmm(go)) + (short ? '' : ' · ' + how);
   return 'Salid a las ' + hhmm(go) + (short ? '' : ' · ' + how); }
 
+/* ---------- paisaje de cada día ---------- */
+// Cada día lleva uno de los paisajes de «fondos/», según lo que pone en sus paradas. Los dibujos son de la app: no se manda nada a nadie.
+// [color del cielo, palabras que lo piden]. Si nada encaja: ciudad cuando hay algo que visitar o comer en una localidad, y campo si no.
+const ESC = {
+  ruinas: ['#6cc3cf', /templ[oe]|ruin|roman[oa]|anfiteatr|teatro (griego|antiguo)|acropolis|arqueolog|necropolis|pompe[iy]|piramid|foro /],
+  castillo: ['#ffb98a', /castil|castel|castle|chateau|schloss|alcaza|fortale|fortress|\bforte?\b|murall|palaci|palazzo|\bpalace/],
+  faro: ['#ffb98a', /\bfaro\b|\bcabo\b|lighthouse|acantilad|cliff|\bcape\b|\bcapo\b/],
+  costa: ['#ffd35c', /playa|\bcalas?\b|praia|beach|spiaggia|\bplage|\bcosta|puerto|\bporto\b|\bisla|island|\bisola|barco|ferry|velero|catamaran|snorkel|buceo/],
+  montana: ['#a9dfe0', /montan|\bmonte?s?\b|\bpicos?\b|sierra|senderis|trekking|hiking|teleferic|funivia|volcan|\betna\b|esqui|\bski\b|glaciar|\balpes|dolomit|pirineo|refugio/],
+  lago: ['#a9dfe0', /\blagos?\b|\blake|laguna|embalse|fiordo|fjord|cascad|catarat/],
+  rio: ['#f9b0a2', /\brios?\b|\briver|puente|\bponte\b|bridge|ribeir|ribera|\bcanal(es)?\b|gondol|crucero|muelle/],
+  rascacielos: ['#f9b0a2', /rascacielos|skyline|new york|nueva york|manhattan|chicago|dubai|singap|hong kong|shanghai|toki?yo|tokio|benidorm|frankfurt|toronto|seul|empire state/],
+  pueblo: ['#6cc3cf', /pueblo|aldea|village|\bborgo|casco (antiguo|historico)|barrio (viejo|antiguo)|medieval/],
+  campo: ['#ffd35c', /bodega|vined|winery|enoturism|\bfinca|granja|toscana|provenza|campina|olivar|casa rural|agroturis/],
+  ciudad: ['#ffd35c', /catedral|cathedral|duomo|iglesia|basilic|museo|museum|\bplazas?\b|piazza|square|mercado|market|centro|barrio|teatro|monasteri|mosteiro|convento/],
+  vuelo: ['#6cc3cf'], tren: ['#ffb98a'], tropico: ['#a9dfe0'] };
+const plano = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function puntos(st) { const p = {}; const mas = (k, n) => { p[k] = (p[k] || 0) + n; };
+  for (const s of st) { if (s.type === 'vuelo') mas('vuelo', 2.5); else if (s.type === 'tren') mas('tren', 1.6);
+    const tx = plano(s.title), w = s.type === 'visita' || s.type === 'otro' ? 2 : .7;
+    if (!TRANS.includes(s.type)) { for (const k in ESC) if (ESC[k][1]?.test(tx)) mas(k === 'costa' && s.lat != null && Math.abs(s.lat) < 27 ? 'tropico' : k, w); if (s.city && (s.type === 'visita' || s.type === 'comida')) mas('ciudad', .3); }
+    if (ESC.rascacielos[1].test(plano(s.city))) mas('rascacielos', .8); }
+  return Object.entries(p).sort((a, b) => b[1] - a[1]).filter((x, i) => !i || x[1] >= .7).map(x => x[0]); }
+let escK = '', escV = {};
+// Un paisaje por día, sin repetir el de la víspera si hay otro que también encaja (y si no lo hay, dado la vuelta)
+function paisajes(t) {
+  const ds = tripDays(t), k = t.id + '|' + ds.length + '|' + t.stops.map(x => [x.date, x.time, x.type, x.title, x.city].join()).join(';'); if (k === escK) return escV;
+  const v = {}, uso = {}; let ant = '';
+  for (const d of [...ds, 'none']) { const o = puntos(dayStops(t, d)); let e = o[0] || 'campo'; if (e === ant && o[1]) e = o[1]; uso[e] = (uso[e] || 0) + 1; v[d] = { e, fl: uso[e] % 2 === 0 }; ant = e; }
+  const tot = puntos(t.stops.filter(s => !['vuelo', 'tren'].includes(s.type))); v[''] = { e: tot[0] || 'campo', fl: false };
+  escK = k; return escV = v; }
+const escSt = x => '--s:' + (dark() ? '#1d1a4f' : ESC[x.e][0]) + ';--im:url(fondos/' + x.e + '-' + (dark() ? 'noche' : 'dia') + '.webp)';
+const lista = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + (/^h?i(?!e)/.test(plano(a[a.length - 1])) ? ' e ' : ' y ') + a[a.length - 1];
+// Cartel de arriba: el lugar del día (o el nombre del viaje, en el resumen) sobre su paisaje
+function renderPost() {
+  const t = T, d = ui.day, x = paisajes(t)[d || ''] || { e: 'campo' }, cs = d ? [...new Set(dayStops(t, d).map(s => s.city).filter(Boolean))] : [];
+  const ti = !d ? t.name : cs.length > 3 ? cs[0] + ', ' + cs[1] + ' y ' + (cs.length - 2) + ' lugares más' : cs.length ? lista(cs) : d === 'none' ? 'Sin fecha' : dayStops(t, d).length ? t.name : 'Día libre';
+  const h = '<div class="po" style="' + escSt(x) + '"><div class="poi' + (x.fl ? ' fl' : '') + '"></div><div class="pot"><div>' + (d ? '<b>' + esc(t.name) + '</b>' : '') + '<span class="sync sy2"><i></i><span></span></span></div>' +
+    '<button class="pob" data-map="1"><svg aria-hidden="true"><use href="#i-route"/></svg>Mapa</button></div><h1 class="poh' + (ti.length > 40 ? ' s' : ti.length > 24 ? ' m' : '') + '">' + esc(ti) + '</h1>' +
+    (d ? '' : '<p class="pos">' + esc($('#tSub').textContent.split(' · ').slice(0, 2).join(' · ')) + ($('#tProg').textContent ? '<br>' + esc([...$('#tProg').children].map(e => e.textContent).join(' ')) : '') + '</p>') + '</div>';
+  const el = $('#post'); if (el._h !== h) { el._h = h; el.innerHTML = h; renderSync(); } }
+// Cartel pequeño de las otras pestañas: siempre el mismo paisaje en cada una, para reconocerla de un vistazo
+const CAB = { lista: 'campo', info: 'faro', album: 'costa', viaje: 'vuelo' };
+const cab = (v, ti, sub) => '<div class="po mini albh e1" style="' + escSt({ e: CAB[v] }) + '"><div class="poi"></div><div class="pot"><div><b>' + esc(T.name) + '</b><span class="sync sy2"><i></i><span></span></span></div></div><h2 class="poh">' + ti + '</h2>' + (sub ? '<span class="small pos">' + sub + '</span>' : '') + '</div>';
+// Franja de color según la hora de la parada: mañana, mediodía, tarde, puesta de sol y noche
+const franja = s => { const m = tmin(s.time); return m == null ? null : m < 300 ? 6 : m < 600 ? 0 : m < 750 ? 1 : m < 900 ? 2 : m < 1050 ? 3 : m < 1200 ? 4 : m < 1320 ? 5 : 6; };
+
 /* ---------- itinerary ---------- */
 const ico = t => '<svg><use href="#i-' + (TYPES[t] ? t : 'otro') + '"/></svg>';
 function renderChips() {
@@ -977,8 +1034,20 @@ function renderChips() {
   $('#chips').innerHTML = '<button class="chip" data-day="" aria-pressed="' + !ui.day + '">Resumen<small>' + ds.length + ' días</small></button>' +
     ds.map(d => '<button class="chip' + (d === td ? ' today' : '') + '" data-day="' + d + '" aria-pressed="' + (ui.day === d) + '" style="--c:' + dayC(t, d) + '">' + (d === td ? 'Hoy' : esc(chipD(d))) + '<small>Día ' + dayN(t, d) + '</small><span class="sw"></span></button>').join('') +
     (hasNone ? '<button class="chip" data-day="none" aria-pressed="' + (ui.day === 'none') + '">Sin fecha<small>' + dayStops(t, 'none').length + '</small></button>' : '') +
-    '<button class="chip" id="addStop" aria-label="Añadir parada"><svg width="18" height="18" style="vertical-align:-3px"><use href="#i-plus"/></svg> Parada</button>';
+    '<button class="chip" id="addStop" aria-label="Añadir parada"><svg width="18" height="18" style="display:block;margin:2px auto 0"><use href="#i-plus"/></svg><small>Parada</small></button>';
   document.querySelector('.chip[aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+// Billete de lo que toca ahora: a qué hora salir, a qué hora hay que estar, cómo se va y los botones más usados.
+function pase(t, nx, li) {
+  const now = begun(nx), hoy = nx.date === today(), L = li?.L, en = endOf(nx), f = li?.from, otra = f && f.city && nx.city && f.city !== nx.city;
+  const dur = L ? (L.mode === 'transporte' && !L.ok ? '≈ ' : '') + durT(L.s / 60) : '', dis = L ? distT(L.m) : '', tx = L ? lvText(li, true) : '';
+  const izq = otra ? f.city : dur, der = otra ? nx.city : L ? MODES[L.mode][0].replace('en transporte público', 'transporte') : '', largo = (izq + der).length > 17;
+  return '<div class="note pase"><div class="pst"><div class="psh"><b>' + (now ? 'Ahora' : 'Siguiente') + '</b><span>' + esc(!hoy ? longD(nx.date) : otra ? dur + ' · ' + dis : L ? dis : nx.city || '') + '</span></div>' +
+    (L ? '<div class="psr' + (largo ? ' l' : '') + '"><span>' + esc(izq) + '</span><i aria-hidden="true"><svg><use href="#i-' + MODES[L.mode][1] + '"/></svg></i><span>' + esc(der) + '</span></div>' : '') +
+    '<div class="psg">' + (L ? '<span class="lv ' + li.c + '">' + esc(li.c === 'bad' ? 'Teníais que salir a las' : li.c === 'warn' ? tx.split(',')[0] + (li.left ? ',' : '') + ' a las' : 'Salid a las') + ' <big>' + hhmm(li.go) + '</big></span><span>Tenéis que estar a las <big>' + esc(nx.time) + '</big></span>' +
+      (li.c === 'bad' ? '<span class="psl">' + esc(tx.split(': ')[1].replace(/^./, c => c.toUpperCase())) + '</span>' : '') :
+      '<span>' + (now ? 'Empezaba a las' : 'Empieza a las') + ' <big>' + esc(nx.time || '—') + '</big></span>' + (en ? '<span>Termina a las <big>' + esc(en) + '</big></span>' : '')) + '</div></div>' +
+    '<div class="psb"><div class="pss"><span>' + ico(nx.type) + '</span><div><h2>' + esc(nx.title) + '</h2>' + (nx.notes || nx.address || nx.city ? '<p>' + esc(nx.notes || nx.address || nx.city) + '</p>' : '') + '</div></div>' + (nx.docs?.length ? '<div class="dchips">' + docBtns(nx) + '</div>' : '') +
+    '<div class="psa"><a class="btn tom" target="_blank" rel="noopener" href="' + esc(gmaps(nx)) + '"><svg aria-hidden="true"><use href="#i-nav"/></svg>Cómo llegar</a><button class="btn" data-done="' + esc(nx.id) + '"><svg aria-hidden="true"><use href="#i-check"/></svg>Hecho</button></div></div></div>'; }
 function notes() {
   const t = T, td = today(); let h = '';
   if (t.sample) h += '<div class="note"><span><b>Viaje de ejemplo.</b> Crea o importa el tuyo en la pestaña Viaje.</span><button class="btn sm pri" data-go="viaje">Empezar</button></div>';
@@ -986,24 +1055,24 @@ function notes() {
   if (h1) h += '<div class="note"><span><b>«' + esc(h1.title) + '» no tiene ubicación.</b> Ponla para que los días salgan de vuestro alojamiento y vuelvan a él.</span><button class="btn sm" data-edit="' + esc(h1.id) + '">Ponerla</button></div>';
   if (na && !(h1 && na === hn.length)) h += '<div class="note"><span><b>' + na + (na === 1 ? ' parada sin ubicación.' : ' paradas sin ubicación.') + '</b> La app puede buscarlas por su nombre.</span><button class="btn sm" id="geoGo">Ubicar en el mapa</button></div>';
   const nx = nextStop(t), li = leaveInfo(t);
-  // Hoy, con hora de salir, el aviso sale también en el propio día: es lo primero que se ve al abrir la app
-  if (nx && r && td >= r[0] && (!ui.day || ui.day !== nx.date || li && li.nx === nx)) h += '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">' + (begun(nx) ? 'Ahora' : 'Siguiente') + ':</b> <b>' + esc((nx.date !== td ? shortD(nx.date) + ' ' : '') + (nx.time || '')) + ' ' + esc(nx.title) + '</b>' + (li && li.nx === nx ? ' <span class="lv ' + li.c + '">' + esc(lvText(li, true)) + '</span>' : '') + '</span><a class="btn sm tom" target="_blank" rel="noopener" href="' + esc(gmaps(nx)) + '">Cómo llegar</a></div>';
+  // Durante el viaje, lo que toca ahora va siempre arriba del todo: es lo primero que se ve al abrir la app
+  if (nx && r && td >= r[0]) h = pase(t, nx, li && li.nx === nx ? li : null) + h;
   const pend = (t.todos || []).filter(x => !x.done && x.ph !== 'durante').length;
   if (pend && (!r || td < r[0])) h += '<div class="note"><span><b>Antes de salir:</b> ' + pend + (pend === 1 ? ' cosa pendiente' : ' cosas pendientes') + ' en la lista.</span><button class="btn sm" data-go="lista">Ver la lista</button></div>';
-  return h; }
+  return '<div class="fte">' + h + '</div>'; }
 function renderOverview() {
   const t = T, td = today(); let h = notes();
   const ds = tripDays(t);
   if (!t.stops.length) { $('#iti').innerHTML = h + '<div class="empty"><h2>Aún no hay itinerario</h2><p>Importa un Excel o añade la primera parada.</p><div class="row" style="justify-content:center"><button class="btn pri" data-go="viaje">Importar archivo</button><button class="btn" id="addStop2">Añadir parada</button></div></div>'; return; }
-  h += '<p class="small" style="margin:8px 0 0">Toca un día para ver su itinerario y su ruta.</p>';
+  const esce = paisajes(t); let nb = 0;
   for (const d of [...ds, ...(t.stops.some(s => !s.date) ? ['none'] : [])]) {
     const st = dayStops(t, d), ph = dayPhotos(t, d), cs = cities(st);
     const first = st.find(s => s.time)?.time, last = [...st].reverse().find(s => s.time)?.time;
-    h += '<div class="dcard" data-day="' + d + '" tabindex="0" role="button" style="--c:' + dayC(t, d === 'none' ? '' : d) + '"><i></i><div><h2>' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' <span>' + esc(longD(d)) + '</span>') + (d === td ? '<span class="tag t">Hoy</span>' : '') + '</h2>' +
+    h += '<div class="bd b' + nb % 5 + ' e' + nb++ % 4 + '"><div class="dcard" data-day="' + d + '" tabindex="0" role="button" style="' + escSt(esce[d]) + '"><i' + (esce[d].fl ? ' class="fl"' : '') + '></i><div><h2>' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' <span>' + esc(longD(d)) + '</span>') + (d === td ? '<span class="tag t">Hoy</span>' : '') + '</h2>' +
       (st.length ? '<div class="rt">' + esc(cs.join(' → ') || '') + '</div><div class="small">' + st.length + (st.length === 1 ? ' parada' : ' paradas') + (first ? ' · ' + first + (last && last !== first ? '–' + last : '') : '') + (st.every(s => s.done) ? ' · hecho' : '') + (d !== 'none' && dayDiary(t, d).length ? ' · diario' : '') + '</div>' +
-        '<ul>' + st.slice(0, 4).map(s => '<li><b>' + esc(s.time || '·') + '</b> ' + esc(s.title) + '</li>').join('') + (st.length > 4 ? '<li>y ' + (st.length - 4) + ' más</li>' : '') + '</ul>' : '<div class="small">Día libre</div>') +
+        '<ul>' + st.slice(0, 4).map(s => '<li><b>' + esc(s.time || '·') + '</b> <span>' + esc(s.title) + '</span></li>').join('') + (st.length > 4 ? '<li class="y">y ' + (st.length - 4) + ' más</li>' : '') + '</ul>' : '<div class="small">Día libre</div>') +
       (ph.length ? '<div class="thumbs">' + ph.slice(0, 4).map(p => '<img alt="" loading="lazy" src="' + esc(imgSrc(p.thumb)) + '">').join('') + (ph.length > 4 ? '<span>+' + (ph.length - 4) + '</span>' : '<span>' + ph.length + (ph.length === 1 ? ' foto' : ' fotos') + '</span>') + '</div>' : '') +
-      '</div></div>'; }
+      '</div></div></div>'; }
   $('#iti').innerHTML = h; }
 function renderDay() {
   const t = T, d = ui.day, td = today(), ds = tripDays(t), i = ds.indexOf(d), st = dayStops(t, d), nx = nextStop(t), col = dayC(t, d === 'none' ? '' : d);
@@ -1011,26 +1080,31 @@ function renderDay() {
   for (let k = 1; k < loc.length; k++) { const L = legOf(loc[k - 1], loc[k]); if (L) { legs[loc[k].id] = L; if (L.mode === 'pie') walk += L.m; } }
   const B = dayBase(t, d, loc), Ls = B.s && legOf(B.s, loc[0]), Le = B.e && legOf(loc[loc.length - 1], B.e);
   if (Ls) legs[loc[0].id] = Ls; for (const L of [Ls, Le]) if (L?.mode === 'pie') walk += L.m;
-  const base = (x, out) => '<div class="base"><div class="tm"></div><div class="rail"><div class="dot hb" aria-hidden="true"><svg><use href="#i-hotel"/></svg></div></div><div><h3>' + esc(x.title.replace(/^check.?in\s*(en\s*)?/i, '').replace(/^./, c => c.toUpperCase())) + '</h3><p>' + (out ? 'Salís de aquí' : 'Volvéis a dormir aquí') + '</p></div></div>';
+  const base = (x, out) => '<div class="base"><div class="dot hb" aria-hidden="true"><svg><use href="#i-hotel"/></svg></div><div><h3>' + esc(x.title.replace(/^check.?in\s*(en\s*)?/i, '').replace(/^./, c => c.toUpperCase())) + '</h3><p>' + (out ? 'Salís de aquí' : 'Volvéis a dormir aquí') + '</p></div></div>';
   let h = notes();
-  h += '<div class="dhead"><button class="ib" data-dnav="-1" aria-label="Día anterior"' + (i <= 0 ? ' disabled' : '') + '><svg><use href="#i-l"/></svg></button><h2>' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' de ' + ds.length + '<small>' + esc(longD(d)) + (d === td ? ' · hoy' : '') + '</small>') + '</h2><button class="ib" data-dnav="1" aria-label="Día siguiente"' + (i < 0 || i >= ds.length - 1 ? ' disabled' : '') + '><svg><use href="#i-r"/></svg></button></div>' +
-    '<p class="dsum" style="--c:' + col + '">' + esc([cities(st).join(' → '), st.length ? st.length + (st.length === 1 ? ' parada' : ' paradas') : 'Día libre', walk >= 100 ? distT(walk) + ' a pie' : ''].filter(Boolean).join(' · ')) + '</p>';
+  // Franjas: cada una junta las paradas seguidas de la misma parte del día; la de la noche cierra siempre la lista
+  let fr = -1, ne = 0; const abre = k => { if (k == null || k === fr) return ''; const x = (fr < 0 ? '' : '</div>') + '<div class="bd b' + k + ' e' + ne++ % 5 + '">'; fr = k; return x; };
+  h += abre(st.map(franja).find(k => k != null) ?? 0) + '<div class="dhead"><h2>' + (d === 'none' ? 'Sin fecha' : esc(longD(d).replace(/^./, c => c.toUpperCase())) + '<small>Día ' + dayN(t, d) + ' de ' + ds.length + (d === td ? ', hoy' : '') + '</small>') + '</h2>' +
+    (d === 'none' ? '' : '<button class="ib" data-dnav="-1" aria-label="Día anterior"' + (i <= 0 ? ' disabled' : '') + '><svg><use href="#i-l"/></svg></button><button class="ib" data-dnav="1" aria-label="Día siguiente"' + (i < 0 || i >= ds.length - 1 ? ' disabled' : '') + '><svg><use href="#i-r"/></svg></button>') + '</div>' +
+    '<p class="dsum">' + esc([st.length ? st.length + (st.length === 1 ? ' parada' : ' paradas') : 'Día libre', walk >= 100 ? distT(walk) + ' a pie' : ''].filter(Boolean).join(', ')) + '</p>';
   if (B.s) h += base(B.s, true);
   st.forEach((s, j) => { const isN = nx && s.id === nx.id, en = endOf(s), es = endEst(s, st[j + 1], st[j + 1] && legs[st[j + 1].id]);
-    if (legs[s.id]) h += legRow(legs[s.id]);
+    h += abre(franja(s)); if (legs[s.id]) h += legRow(legs[s.id]);
     h += '<div class="stop' + (s.done ? ' dn' : '') + (isN ? ' nx' : '') + (s.id === ui.sel ? ' sel' : '') + '" data-id="' + s.id + '" tabindex="0">' +
-      '<div class="tm">' + esc(s.time || '—') + (en ? '<small>' + esc(en) + (tmin(en) < tmin(s.time) ? ' +1' : '') + '</small>' : es ? '<small class="est" title="Hora aproximada de terminar: cuando toca ir a la siguiente parada">~' + esc(es) + '</small>' : '') + '</div><div class="rail"><div class="dot' + (s.lat == null ? ' na' : '') + '" style="--c:' + col + '" title="' + esc(TYPES[s.type] || '') + '">' + (s.lat == null ? '?' : j + 1) + '</div></div>' +
-      '<div>' + (isN ? '<span class="nxl">' + (begun(s) ? 'Ahora' : 'Siguiente') + '</span>' : '') + '<h3>' + ico(s.type) + esc(s.title) + '</h3>' + (li && li.nx.id === s.id ? '<span class="lv ' + li.c + '"><svg><use href="#i-' + MODES[li.L.mode][1] + '"/></svg>' + esc(lvText(li)) + '</span>' : '') +
-      '<p>' + esc([s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' <span class="tag">' + esc(s.ref) + '</span>' : '') + '</p>' + (s.notes ? '<p class="nt">' + esc(s.notes) + '</p>' : '') + (s.docs?.length ? '<div class="dchips">' + docBtns(s) + '</div>' : '') + '</div>' +
-      '<div class="acts"><button class="ib' + (s.done ? ' on' : '') + '" data-done="' + s.id + '" aria-label="' + (s.done ? 'Marcar como pendiente' : 'Marcar como hecho') + '" aria-pressed="' + !!s.done + '"><svg><use href="#i-check"/></svg></button><button class="ib" data-edit="' + s.id + '" aria-label="Editar parada"><svg><use href="#i-edit"/></svg></button></div></div>'; });
-  if (B.e) h += (Le ? legRow(Le) : '') + base(B.e, false);
+      '<div class="tm">' + esc(s.time || '—') + (en ? '<small>' + esc(en) + (tmin(en) < tmin(s.time) ? ' +1' : '') + '</small>' : es ? '<small class="est" title="Hora aproximada de terminar: cuando toca ir a la siguiente parada">~' + esc(es) + '</small>' : '') +
+        '</div><div class="ty" title="' + esc(TYPES[s.type] || '') + '">' + ico(s.type) + '<span class="dot' + (s.lat == null ? ' na" title="Sin ubicación en el mapa' : '') + '" style="--c:' + col + '">' + (s.lat == null ? '?' : j + 1) + '</span></div>' +
+      '<div class="tk">' + (isN ? '<span class="nxl">' + (begun(s) ? 'Ahora' : 'Siguiente') + '</span>' : '') + '<h3>' + esc(s.title) + '</h3>' + (li && li.nx.id === s.id ? '<span class="lv ' + li.c + '"><svg><use href="#i-' + MODES[li.L.mode][1] + '"/></svg>' + esc(lvText(li)) + '</span>' : '') +
+      (s.city || s.address || s.ref ? '<p>' + esc([s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' <span class="tag">' + esc(s.ref) + '</span>' : '') + '</p>' : '') + (s.notes ? '<p class="nt">' + esc(s.notes) + '</p>' : '') + (s.docs?.length ? '<div class="dchips">' + docBtns(s) + '</div>' : '') +
+      '<div class="more"><a class="btn sm" target="_blank" rel="noopener" href="' + esc(gmaps(s)) + '"><svg aria-hidden="true"><use href="#i-nav"/></svg>Cómo llegar</a>' + (s.lat != null ? '<button class="btn sm" data-map="' + s.id + '"><svg aria-hidden="true"><use href="#i-route"/></svg>Mapa</button>' : '') + '</div></div>' +
+      '<div class="acts"><button class="ib' + (s.done ? ' on' : '') + '" data-done="' + s.id + '" aria-label="' + (s.done ? 'Hecho. Toca para marcar como pendiente' : 'Marcar como hecho') + '" aria-pressed="' + !!s.done + '">' + (s.done ? '<span class="sello">Hecho</span>' : '<svg><use href="#i-check"/></svg>') + '</button><button class="ib" data-edit="' + s.id + '" aria-label="Editar parada"><svg><use href="#i-edit"/></svg></button></div></div>'; });
+  h += abre(6); if (B.e) h += (Le ? legRow(Le) : '') + base(B.e, false);
   h += '<p class="small hbn">' + (B.s || B.e ? 'El día empieza y acaba en vuestro alojamiento (sale de los check-in del itinerario).' : '') + '</p>';
   h += '<div class="row"><button class="btn" id="addStop2"><svg><use href="#i-plus"/></svg>Añadir parada a este día</button></div>';
   h += '<div class="sec"><h2>Fotos del día<label class="btn sm up"><svg><use href="#i-up"/></svg>Añadir fotos a este día<input class="vh" type="file" accept="image/*" multiple data-upday="' + (d === 'none' ? '' : d) + '"></label></h2><p class="small" id="upSt" style="margin:-4px 0 8px"></p>' +
     (ph.length ? '<div class="alb">' + ph.map((p, j) => '<button data-ph="' + j + '" data-phday="' + d + '" aria-label="Ver foto ' + (j + 1) + '"><img loading="lazy" alt="' + esc(p.caption || 'Foto ' + (j + 1)) + '" src="' + esc(imgSrc(p.thumb)) + '"></button>').join('') + '</div>' : '<p class="small">Aún no hay fotos de este día. Las que subáis en el Álbum se colocan aquí solas si se hicieron este día.</p>') + '</div>';
   if (d !== 'none') h += diarySec(t, d);
-  $('#iti').innerHTML = h; }
-function renderIti() { renderChips(); if (ui.day) renderDay(); else renderOverview(); }
+  $('#iti').innerHTML = h + '</div>'; }
+function renderIti() { renderPost(); renderChips(); if (ui.day) renderDay(); else renderOverview(); }
 
 /* ---------- lista ---------- */
 // Cosas por hacer y por llevar, compartidas: cada una en «todos/{id}» con { text, ph: 'antes' | 'durante', who, done, by, at, dby, dat }.
@@ -1045,33 +1119,35 @@ const tdRow = x => '<div class="td' + (x.done ? ' dn' : '') + '"><button class="
 function renderLista() {
   const t = T, v = $('#v-lista'), all = t.todos, dn = all.filter(x => x.done).length, r = range(t), started = !!(r && today() >= r[0]);
   const ph0 = ui.tdPh || (started ? 'durante' : 'antes');
-  let h = '<div class="wrap"><div class="albh"><h2>Lista</h2><span class="small">' + (all.length ? dn + ' de ' + all.length + ' hechas' : 'Lo que hay que hacer o llevar') + '</span></div>';
+  let h = '<div class="wrap bds">' + cab('lista', 'Lista', all.length ? dn + ' de ' + all.length + ' hechas' : 'Lo que hay que hacer o llevar');
   // Sin las reglas nuevas de Firebase no se puede leer ni guardar la lista: se explica y no se deja escribir
   const off = t.todoErr === 'permission-denied', dis = off ? ' disabled' : '';
-  if (off) h += '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">La lista aún no funciona en la nube.</b> Quien instaló la app tiene que publicar las reglas nuevas en Firebase (vienen con esta versión).</span></div>';
-  h += '<form class="tdadd" id="tdF"><input class="inp" id="tdI" maxlength="120" placeholder="Añadir: pasaportes, reservar cena…" autocomplete="off" aria-label="Qué hay que hacer o llevar"' + dis + '>' +
+  if (off) h += '<div class="fte" style="padding-bottom:0"><div class="note"><span><b style="color:var(--tom)">La lista aún no funciona en la nube.</b> Quien instaló la app tiene que publicar las reglas nuevas en Firebase (vienen con esta versión).</span></div></div>';
+  h += '<form class="tdadd fte" id="tdF"><input class="inp" id="tdI" maxlength="120" placeholder="Añadir: pasaportes, reservar cena…" autocomplete="off" aria-label="Qué hay que hacer o llevar"' + dis + '>' +
     '<select class="inp" id="tdP" aria-label="Cuándo">' + Object.entries(TPH).map(([k, l]) => '<option value="' + k + '"' + (k === ph0 ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
     '<button class="btn pri" type="submit"' + dis + '><svg><use href="#i-plus"/></svg>Añadir</button></form>';
-  for (const [k, l] of Object.entries(TPH)) {
+  // Ya de viaje y con lo de antes de salir hecho, va primero lo de «Durante el viaje»
+  const ord = Object.entries(TPH); if (started && !all.some(x => phOf(x) === 'antes' && !x.done)) ord.reverse();
+  for (const [k, l] of ord) {
     const xs = all.filter(x => phOf(x) === k), pend = xs.filter(x => !x.done).sort((a, b) => (a.at || 0) - (b.at || 0));
-    h += '<div class="sec"><h2>' + l + '<span class="small">' + (pend.length ? pend.length + (pend.length === 1 ? ' pendiente' : ' pendientes') : xs.length ? 'todo hecho' : '') + '</span></h2>' +
+    h += '<div class="sec bd ' + (k === 'antes' ? 'b1 e1' : 'b3 e2') + '"><h2>' + l + '<span class="small">' + (pend.length ? pend.length + (pend.length === 1 ? ' pendiente' : ' pendientes') : xs.length ? 'todo hecho' : '') + '</span></h2>' +
       (pend.length ? '<div class="tds">' + pend.map(tdRow).join('') + '</div>' : '<p class="small" style="margin:0">' + (xs.length ? 'Todo hecho: lo tienes abajo, en «Completado».' : 'Nada todavía.') + '</p>');
     const sg = off || k === 'antes' && started ? [] : SUGS[k].filter(s => { const w = norm(s.split(' ')[0]); return !all.some(x => norm(x.text) === norm(s) || w.length >= 6 && norm(x.text).startsWith(w) || SUGK[s] && norm(x.text).includes(SUGK[s])); });
     if (sg.length) h += '<div class="sugs"><span class="small">Ideas:</span>' + sg.slice(0, 5).map(s => '<button class="chip2" data-tdsug="' + esc(k + '|' + s) + '">+ ' + esc(s) + '</button>').join('') + '</div>';
     if (k === 'antes' && xs.some(x => x.rec && !x.done)) h += '<p class="small" style="margin:8px 0 0">Las marcadas «Recomendado» las añade la app según el destino y el tiempo que suele hacer. Quita con × las que no te sirvan.</p>';
     h += '</div>'; }
   // Completado: lo hecho sale de su lista y se guarda aquí, también separado en antes de salir y durante el viaje
-  if (dn) { h += '<details class="sec tddone" id="tdDone"' + (ui.tdDoneOpen ? ' open' : '') + '><summary><svg class="ok"><use href="#i-check"/></svg><b>Completado</b><span class="small">' + dn + (dn === 1 ? ' cosa' : ' cosas') + '</span></summary>';
+  if (dn) { h += '<details class="sec tddone bd b6 e3" id="tdDone"' + (ui.tdDoneOpen ? ' open' : '') + '><summary><svg class="ok"><use href="#i-check"/></svg><b>Completado</b><span class="small">' + dn + (dn === 1 ? ' cosa' : ' cosas') + '</span></summary>';
     for (const [k, l] of Object.entries(TPH)) { const xs = all.filter(x => x.done && phOf(x) === k).sort((a, b) => (b.dat || 0) - (a.dat || 0));
       if (xs.length) h += '<h3 class="tdh">' + l + '<span class="small">' + xs.length + '</span></h3><div class="tds">' + xs.map(tdRow).join('') + '</div>'; }
     h += '</details>'; }
-  if (t.recOff?.length && !off) h += '<p class="small" style="margin-top:20px">Has quitado ' + t.recOff.length + (t.recOff.length === 1 ? ' recomendación' : ' recomendaciones') + '. <button class="btn sm" id="recBack">Volver a ponerlas</button></p>';
+  if (t.recOff?.length && !off) h += '<p class="small pie">Has quitado ' + t.recOff.length + (t.recOff.length === 1 ? ' recomendación' : ' recomendaciones') + '. <button class="btn sm" id="recBack">Volver a ponerlas</button></p>';
   // Si estás escribiendo, el formulario no se toca (se borraría el texto y se cerraría el teclado): solo se rehace lo demás
   const f = $('#tdF'), box = f && !off && (f.contains(document.activeElement) || $('#tdI').value) ? document.createElement('div') : null;
   if (box) { box.innerHTML = h + '</div>'; const kids = [...box.firstElementChild.childNodes], k = kids.findIndex(x => x.id === 'tdF');
     for (const x of [...f.parentNode.childNodes]) if (x !== f) x.remove(); f.before(...kids.slice(0, k)); f.after(...kids.slice(k + 1)); }
   else v.innerHTML = h + '</div>';
-  $('#tdDone')?.addEventListener('toggle', e => { ui.tdDoneOpen = e.target.open; });
+  renderSync(); $('#tdDone')?.addEventListener('toggle', e => { ui.tdDoneOpen = e.target.open; });
   if (ui.tdFocus) { ui.tdFocus = false; $('#tdI')?.focus(); } }
 function addTodo(text, ph) { put('todos', { id: 't' + uid(), text: text.slice(0, 120), ph: ph === 'durante' ? 'durante' : 'antes', who: '', done: false, by: ME || '', at: Date.now() }); }
 function todoForm(id) {
@@ -1109,7 +1185,7 @@ function spaceCheck() { clearTimeout(spT); spT = setTimeout(() => {
   if (ui.view === 'viaje') renderSpace(); }, 2500); }
 function spaceNote() {
   const pc = pcOf(cloudUse().b); if (pc < 80) return '';
-  return '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">La nube está al ' + pc + ' %.</b> ' + (pc >= 95 ? 'Si se llena, dejarán de guardarse los cambios.' : 'Queda poco espacio.') + ' Cierra los viajes que ya terminaron.</span><button class="btn sm" data-go="viaje">Ver espacio</button></div>'; }
+  return '<div class="note"><span><b style="color:var(--tom)">La nube está al ' + pc + ' %.</b> ' + (pc >= 95 ? 'Si se llena, dejarán de guardarse los cambios.' : 'Queda poco espacio.') + ' Cierra los viajes que ya terminaron.</span><button class="btn sm" data-go="viaje">Ver espacio</button></div>'; }
 function renderSpace() {
   const el = $('#spaceCard'); if (!el || !T) return;
   if (!stores.cloud) { el.hidden = true; return; } el.hidden = false;
@@ -1137,20 +1213,20 @@ function dayOptions(t, sel, withAuto) {
     (withAuto ? '' : '<option value=""' + (!sel ? ' selected' : '') + '>Sin día</option>'); }
 function renderAlbum() {
   const t = T, v = $('#v-album'), gs = albumGroups(t), n = t.photos.length, who = new Set(t.photos.map(p => p.by).filter(Boolean));
-  let h = '<div class="wrap"><div class="albh"><h2>Álbum</h2><span class="small">' + n + (n === 1 ? ' foto' : ' fotos') + (who.size ? ' de ' + who.size + (who.size === 1 ? ' persona' : ' personas') : '') + '</span></div>' +
-    '<div class="row" style="margin-top:4px"><label class="small" for="upDay">Colocar en</label><select class="inp" id="upDay">' + dayOptions(t, ui.upDay, true) + '</select>' +
-    '<label class="btn pri up"><svg><use href="#i-up"/></svg>Subir fotos<input class="vh" type="file" accept="image/*" multiple data-upday="sel"></label>' + (n ? '<button class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar todas</button>' : '') + '<button class="btn" data-book="1"><svg><use href="#i-book"/></svg>Libro del viaje</button></div><p class="small" id="upSt"></p>';
+  let h = '<div class="wrap bds">' + cab('album', 'Álbum', n + (n === 1 ? ' foto' : ' fotos') + (who.size ? ' de ' + who.size + (who.size === 1 ? ' persona' : ' personas') : '')) +
+    '<div class="fte"><div class="row sub"><label class="small" for="upDay">Colocar en</label><select class="inp" id="upDay">' + dayOptions(t, ui.upDay, true) + '</select>' +
+    '<label class="btn pri up"><svg><use href="#i-up"/></svg>Subir fotos<input class="vh" type="file" accept="image/*" multiple data-upday="sel"></label></div><p class="small" id="upSt"></p>';
   const rr = range(t), orig = t.photos.filter(keepsOrig).length;
   if (!t.sample && orig && rr && today() > rr[1]) h += '<div class="note"><span><b>' + (t.closed ? 'Hay ' + orig + (orig === 1 ? ' foto nueva' : ' fotos nuevas') + ' en tamaño original.' : '¿Ya habéis vuelto?') + '</b> ' + (t.closed ? 'Pásalas también a tamaño recuerdo para que ocupen menos.' : 'Cierra el viaje: descargas los originales y en la app las fotos se quedan en tamaño recuerdo, ocupando la mitad. Todo lo demás sigue igual.') + '</span><button class="btn sm" id="closeGo">' + (t.closed ? 'Reducir' : 'Cerrar el viaje') + '</button></div>';
   else if (t.closed) h += '<p class="small" style="margin:4px 0 0">Viaje cerrado el ' + esc(longD(t.closed)) + ': las fotos están en tamaño recuerdo.</p>';
   const nw = noNet() && t.sync?.fotos; if (nw) h += '<div class="note"><span><b>' + nPh(nw) + ' esperando conexión.</b> ' + (nw === 1 ? 'Está guardada en este móvil y se subirá sola' : 'Están guardadas en este móvil y se subirán solas') + ' cuando haya cobertura y tengas la app abierta.</span></div>';
   if (t.where === 'cloud') h += spaceNote();
   if (t.where === 'local' && !t.sample) h += '<div class="note"><span>Este viaje está solo en este móvil. <b>Compártelo</b> para que los demás vean y suban fotos.</span><button class="btn sm" data-go="viaje">Compartir</button></div>';
-  if (!n) h += '<div class="empty"><h2>Aún no hay fotos</h2><p>Sube las primeras: cada foto se coloca en el día del viaje en que se hizo.</p></div>';
-  h += '<div class="albd">' + gs.map(([d, ps]) => '<h3 style="--c:' + (inTrip(t, d) ? dayC(t, d) : 'var(--mut)') + '">' + (!d ? 'Sin día' : inTrip(t, d) ? 'Día ' + dayN(t, d) : esc(shortD(d))) + '<span>' + (d ? esc(longD(d)) + ' · ' : '') + ps.length + '</span></h3><div class="alb">' +
-    ps.map((p, j) => '<button data-ph="' + j + '" data-phday="' + (d || 'none') + '" aria-label="Ver foto"><img loading="lazy" decoding="async" alt="' + esc(p.caption || 'Foto') + '" src="' + esc(imgSrc(p.thumb)) + '"></button>').join('') + '</div>').join('') + '</div>';
+  h += '</div>'; if (!n) h += '<div class="bd b2 e1"><div class="empty"><h2>Aún no hay fotos</h2><p>Sube las primeras: cada foto se coloca en el día del viaje en que se hizo.</p></div></div>';
+  h += '<div class="albd">' + gs.map(([d, ps], i) => '<div class="bd b' + i % 5 + ' e' + i % 4 + '"><h3>' + (!d ? 'Sin día' : inTrip(t, d) ? 'Día ' + dayN(t, d) : esc(shortD(d))) + '<span>' + (d ? esc(longD(d)) + ' · ' : '') + ps.length + '</span></h3><div class="alb">' +
+    ps.map((p, j) => '<button data-ph="' + j + '" data-phday="' + (d || 'none') + '" aria-label="Ver foto"><img loading="lazy" decoding="async" alt="' + esc(p.caption || 'Foto') + '" src="' + esc(imgSrc(p.thumb)) + '"></button>').join('') + '</div></div>').join('') + '</div><div class="bd b6 e3"><div class="row"><button class="btn" data-book="1"><svg><use href="#i-book"/></svg>Libro del viaje</button>' + (n ? '<button class="btn" data-dl="zip"><svg><use href="#i-down"/></svg>Descargar todas</button>' : '') + '</div>';
   if (gs.some(([d]) => !d)) h += '<p class="small">Las fotos «Sin día» no tenían fecha (pasa con las que llegan por WhatsApp). Ábrelas para elegir su día.</p>';
-  v.innerHTML = h + '</div>'; }
+  v.innerHTML = h + '</div></div>'; renderSync(); }
 async function exifDate(f) {
   try { const b = new DataView(await f.slice(0, 196608).arrayBuffer()); if (b.getUint16(0) !== 0xFFD8) return {};
     let o = 2; while (o < b.byteLength - 4) { const mkr = b.getUint16(o), len = b.getUint16(o + 2);
@@ -1505,8 +1581,8 @@ function renderSettings() {
     '<label class="f">Tu nombre (solo en este móvil)<input id="sMe" value="' + esc(ME) + '"></label>' +
     '<div class="row"><button class="btn pri" type="submit">Guardar ajustes</button></div></form>'; }
 function renderAbout() { const el = $('#aboutCard'); if (!el) return;
-  el.innerHTML = '<h2>Acerca de la app</h2><p class="small" style="margin-top:0">Mapa y búsqueda de lugares: © <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">colaboradores de OpenStreetMap</a>. Rutas a pie y en coche: <a target="_blank" rel="noopener" href="https://routing.openstreetmap.de/about.html">FOSSGIS (OSRM)</a>. Horarios del transporte público: <a target="_blank" rel="noopener" href="https://transitous.org/sources/">Transitous</a>, un servicio de voluntarios (se le puede ayudar con un <a target="_blank" rel="noopener" href="https://transitous.org/donate/">donativo</a>).</p>' +
-    '<p class="small">Datos de los países (pestaña Info): fronteras de <a target="_blank" rel="noopener" href="https://github.com/rapideditor/country-coder">country-coder</a>; moneda, prefijo e idioma de <a target="_blank" rel="noopener" href="https://github.com/annexare/Countries">countries-list</a>; enchufes y voltaje: «Data provided and maintained by <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a>» (CC BY 4.0); emergencias de <a target="_blank" rel="noopener" href="https://github.com/fernando-195/emergency-and-helplines-api">emergency-and-helplines-api</a>, revisadas a mano; zonas horarias de la base de datos IANA. Cambio de moneda: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0). Visor de PDF: <a target="_blank" rel="noopener" href="https://mozilla.github.io/pdf.js/">PDF.js</a> de Mozilla (Apache 2.0).</p>' +
+  el.innerHTML = '<summary><h2>Acerca de la app</h2></summary><p class="small" style="margin-top:0">Mapa y búsqueda de lugares: © <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">colaboradores de OpenStreetMap</a>. Rutas a pie y en coche: <a target="_blank" rel="noopener" href="https://routing.openstreetmap.de/about.html">FOSSGIS (OSRM)</a>. Horarios del transporte público: <a target="_blank" rel="noopener" href="https://transitous.org/sources/">Transitous</a>, un servicio de voluntarios (se le puede ayudar con un <a target="_blank" rel="noopener" href="https://transitous.org/donate/">donativo</a>).</p>' +
+    '<p class="small">Datos de los países (pestaña Info): fronteras de <a target="_blank" rel="noopener" href="https://github.com/rapideditor/country-coder">country-coder</a>; moneda, prefijo e idioma de <a target="_blank" rel="noopener" href="https://github.com/annexare/Countries">countries-list</a>; enchufes y voltaje: «Data provided and maintained by <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a>» (CC BY 4.0); emergencias de <a target="_blank" rel="noopener" href="https://github.com/fernando-195/emergency-and-helplines-api">emergency-and-helplines-api</a>, revisadas a mano; zonas horarias de la base de datos IANA. Cambio de moneda: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0). Visor de PDF: <a target="_blank" rel="noopener" href="https://mozilla.github.io/pdf.js/">PDF.js</a> de Mozilla (Apache 2.0). Letras: Josefin Sans y Mulish (licencia OFL). Paisajes: dibujados para esta app.</p>' +
     (codeUrl ? '<p class="small">Código abierto de la app y contacto: <a target="_blank" rel="noopener" href="' + esc(codeUrl) + '">' + esc(codeUrl.replace(/^https:\/\//, '')) + '</a></p>' : ''); }
 function renderTrips() {
   $('#trips').innerHTML = LIST.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).map(x => '<div class="trip' + (T && x.id === T.id ? ' cur' : '') + '"><div><b>' + esc(x.name || 'Viaje') + '</b><p>' + (x.where === 'cloud' ? 'Compartido' + (x.bytes != null ? ' · ' + mb(x.bytes) : '') : 'Solo en este móvil') + (x.closed ? ' · Recuerdo' : '') + '</p></div>' +
@@ -1628,8 +1704,8 @@ function icsOf(t) {
 function htmlOf(t) {
   const r = range(t), td = (t.todos || []).slice().sort((a, b) => (a.at || 0) - (b.at || 0));
   return '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(t.name) + '</title><style>' +
-    'body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:16px;color:#0e1430;background:#fff}h1{color:#2340d8;margin:0;font-size:32px;line-height:1.1}h2{border-bottom:3px solid;padding-bottom:2px;margin:28px 0 4px;font-size:20px}' +
-    '.s{display:grid;grid-template-columns:3.4em 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #e2e6f1}.t{font-weight:700;font-variant-numeric:tabular-nums}.m{color:#596181;font-size:14px}a{color:#2340d8}' +
+    'body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:16px;color:#0e1430;background:#fff}h1{color:#1b1746;margin:0;font-size:32px;line-height:1.1}h2{border-bottom:3px solid;padding-bottom:2px;margin:28px 0 4px;font-size:20px}' +
+    '.s{display:grid;grid-template-columns:3.4em 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #e2e6f1}.t{font-weight:700;font-variant-numeric:tabular-nums}.m{color:#596181;font-size:14px}a{color:#1b1746}' +
     'table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid #e2e6f1;vertical-align:top}.n{text-align:right;white-space:nowrap}</style></head><body>' +
     '<h1>' + esc(t.name) + '</h1><p class="m">' + (r ? esc(longD(r[0]) + ' – ' + longD(r[1])) : '') + ' · copia guardada el ' + esc(longD(today())) + '</p>' +
     [...tripDays(t), ...(t.stops.some(s => !s.date) ? ['none'] : [])].map(d => { const st = dayStops(t, d); return '<h2 style="border-color:' + dayC(t, d === 'none' ? '' : d) + '">' + (d === 'none' ? 'Sin fecha' : 'Día ' + dayN(t, d) + ' · ' + esc(longD(d))) + '</h2>' + (st.length ? st.map((s, k) => '<div class="s"><div class="t">' + esc(spanT(s, endEst(s, st[k + 1])) || '—') + '</div><div><b>' + esc(s.title) + '</b><div class="m">' + esc([TYPES[s.type], s.city, s.address].filter(Boolean).join(' · ')) + (s.ref ? ' · Reserva ' + esc(s.ref) : '') + '</div>' + (s.notes ? '<div>' + esc(s.notes) + '</div>' : '') + '<div class="m"><a href="' + esc(gmaps(s)) + '">Abrir en el mapa</a></div></div></div>').join('') : '<p class="m">Día libre</p>'); }).join('') +
@@ -1778,13 +1854,16 @@ const roamInfo = cc => GEO.EEE.has(cc) ? 'Roaming como en casa: llamadas y datos
 const telify = (s, short) => s.replace(short ? /(^|[^\d+#])(\d{2,4})(?![\d;])/g : /(^|[^\d#])(\+?\d[\d ]{6,}\d)/g, (m, a, n) => a + '<a href="tel:' + n.replace(/\s/g, '') + '">' + n + '</a>');
 function countryCard(g) {
   const [cur, pl, volt, pre, langs, em] = GEO.PAIS[g.cc] || [], s0 = g.st[0], home = g.cc === HOME, cs = [...new Set(cities(g.st))];
-  const row = (k, v) => v ? '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>' : '';
+  const row = (k, v, c) => v ? '<div' + (c ? ' class="' + c + '"' : '') + '><dt>' + k + '</dt><dd>' + v + '</dd></div>' : '';
   let flag = ''; try { flag = GEO.cc.emojiFlag(ll(s0)) || ''; } catch {}
-  let h = '<div class="card ctry"><h2><span class="flag" aria-hidden="true">' + esc(flag) + '</span>' + esc(cName(g.cc)) + (cs.length ? '<span class="small">' + esc(cs.slice(0, 4).join(', ') + (cs.length > 4 ? '…' : '')) + '</span>' : '') + '</h2><dl class="kv">';
+  let h = '<div class="card ctry"><h2><span class="flag" aria-hidden="true">' + esc(flag) + '</span>' + esc(cName(g.cc)) + (cs.length ? '<span class="small">' + esc(cs.slice(0, 4).join(', ') + (cs.length > 4 ? '…' : '')) + '</span>' : '') + '</h2>';
+  // Las emergencias, lo primero y en grande: es lo que se busca con prisa
+  if (!home) h += '<div class="sos"><span>Emergencias</span><b' + (String(em || '112').length > 14 ? ' class="l"' : '') + '>' + telify(esc(em || '112'), 1) + '</b></div>';
+  h += '<dl class="kv">';
   if (!home) {
     let ds = ''; try { ds = GEO.cc.driveSide(ll(s0)); } catch {}
-    h += row('Hora', esc(hourInfo(g))) + row('Moneda', curInfo(cur)) + row('Enchufes', esc(plugInfo(pl, volt))) +
-      row('Emergencias', telify(esc(em || '112'), 1)) + (pre ? row('Prefijo', '+' + esc(pre) + ' <span class="small">· para llamar a España desde allí: +34</span>') : '') +
+    h += row('Hora', esc(hourInfo(g)), 'm') + row('Moneda', curInfo(cur)) + row('Enchufes', esc(plugInfo(pl, volt))) +
+      (pre ? row('Prefijo', '+' + esc(pre) + ' <span class="small">· para llamar a España desde allí: +34</span>') : '') +
       (langs?.length ? row('Idioma', esc(cap(langs.map(l => dName('language', l)).join(', ')))) : '') +
       (ds ? row('Coche', ds === 'left' ? '<b>Se conduce por la izquierda</b>' : 'Se conduce por la derecha') : ''); }
   h += row('Tiempo', climInfo(g));
@@ -1805,18 +1884,18 @@ function infoForm() {
   dF.onsubmit = e => { e.preventDefault(); const n = {}, now = infoOf(t); for (const [k] of INF) { const v = $('#inf-' + k).value.trim().slice(0, 500); n[k] = v === (i[k] || '') ? now[k] || '' : v; } dlg.close(); t.info = n; if (T === t) { saveMeta(); toast('Datos guardados'); } };
   dlg.showModal(); }
 function renderInfo() {
-  const t = T, v = $('#v-info'); let h = '<div class="wrap"><div class="albh"><h2>Info</h2><span class="small">Lo práctico de cada país del viaje</span></div>';
-  if (!GEO) { v.innerHTML = h + '<p class="small"><span class="spin"></span> Cargando…</p></div>';
-    geoLoad().then(() => { if (ui.view === 'info') renderInfo(); }, () => { if (ui.view === 'info') v.innerHTML = h + '<div class="empty"><h2>No se pudo cargar</h2><p>Revisa la conexión y vuelve a abrir esta pestaña.</p></div></div>'; }); return; }
+  const t = T, v = $('#v-info'); let h = '<div class="wrap bds">' + cab('info', 'Info');
+  if (!GEO) { v.innerHTML = h + '<div class="fte"><p class="small"><span class="spin"></span> Cargando…</p></div></div>'; renderSync();
+    geoLoad().then(() => { if (ui.view === 'info') renderInfo(); }, () => { if (ui.view === 'info') v.innerHTML = h + '<div class="fte"></div><div class="bd b2 e1"><div class="empty"><h2>No se pudo cargar</h2><p>Revisa la conexión y vuelve a abrir esta pestaña.</p></div></div></div>'; }); return; }
   const gs = shownC(countriesOf(t));
   if (gs.some(g => g.cc !== HOME && curOf(g.cc) !== 'EUR')) fxGet();
-  h += '<div class="grid2" style="margin-top:4px">';
-  if (!gs.length) h += '<div class="card"><h2>Aún no hay sitios en el mapa</h2><p class="small" style="margin:0">Cuando las paradas tengan su ubicación, aquí saldrán la hora, la moneda, los enchufes, las emergencias y el tiempo de cada país.</p></div>';
-  else if (gs.length === 1 && gs[0].cc === HOME) h += '<div class="card ctry"><h2><span class="flag" aria-hidden="true">🇪🇸</span>España</h2><dl class="kv"><div><dt>Tiempo</dt><dd>' + climInfo(gs[0]) + '</dd></div></dl><p class="small" style="margin:10px 0 0">Viaje por España: ni moneda, ni enchufes, ni pasaporte. Emergencias, <a href="tel:112">112</a>.</p></div>';
-  else for (const g of gs) h += countryCard(g);
-  h += infoCard(t) + '</div>';
-  h += '<p class="small" style="margin-top:16px">Datos orientativos: los requisitos de entrada y los números cambian, compruébalos antes de salir. Enchufes: <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a> (CC BY 4.0). Cambio: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0). Más fuentes en Viaje → Acerca de la app.</p>';
-  v.innerHTML = h + '</div>'; }
+  h += '<div class="fte"></div>'; let nb = 0; const fr = x => '<div class="bd b' + [2, 0, 3, 1, 4][nb % 5] + ' e' + nb++ % 4 + '">' + x + '</div>';
+  if (!gs.length) h += fr('<div class="card"><h2>Aún no hay sitios en el mapa</h2><p class="small" style="margin:0">Cuando las paradas tengan su ubicación, aquí saldrán la hora, la moneda, los enchufes, las emergencias y el tiempo de cada país.</p></div>');
+  else if (gs.length === 1 && gs[0].cc === HOME) h += fr('<div class="card ctry"><h2><span class="flag" aria-hidden="true">🇪🇸</span>España</h2><dl class="kv"><div><dt>Tiempo</dt><dd>' + climInfo(gs[0]) + '</dd></div></dl><p class="small" style="margin:10px 0 0">Viaje por España: ni moneda, ni enchufes, ni pasaporte. Emergencias, <a href="tel:112">112</a>.</p></div>');
+  else for (const g of gs) h += fr(countryCard(g));
+  h += '<div class="bd b6 e3">' + infoCard(t);
+  h += '<p class="small" style="margin:16px 4px 0">Datos orientativos: los requisitos de entrada y los números cambian, compruébalos antes de salir. Enchufes: <a target="_blank" rel="noopener" href="https://plugwise.co">PlugWise</a> (CC BY 4.0). Cambio: <a target="_blank" rel="noopener" href="https://www.exchangerate-api.com">Rates By Exchange Rate API</a>. Tiempo: <a target="_blank" rel="noopener" href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0). Más fuentes en Viaje → Acerca de la app.</p>';
+  v.innerHTML = h + '</div></div>'; renderSync(); }
 
 /* ---------- recomendaciones para la Lista ---------- */
 // Antes del viaje, la app añade a la Lista lo que suele hacer falta según los países y el tiempo (adaptador, moneda, ETA,
@@ -1885,17 +1964,17 @@ async function diaryForm(d) {
 function diarySec(t, d) {
   const dy = dayDiary(t, d), mine = dy.some(x => x.id === diaryId(d)), off = t.diaryErr === 'permission-denied';
   return '<div class="sec"><h2>Diario<button class="btn sm" data-dyw="' + d + '"' + (off ? ' disabled' : '') + '><svg><use href="#i-edit"/></svg>' + (mine ? 'Editar lo mío' : 'Escribir') + '</button></h2>' +
-    (off ? '<div class="note" style="background:var(--tomb)"><span><b style="color:var(--tom)">El diario aún no funciona en la nube.</b> Quien instaló la app tiene que publicar las reglas nuevas en Firebase (vienen con esta versión).</span></div>' : '') +
+    (off ? '<div class="note"><span><b style="color:var(--tom)">El diario aún no funciona en la nube.</b> Quien instaló la app tiene que publicar las reglas nuevas en Firebase (vienen con esta versión).</span></div>' : '') +
     (dy.length ? dy.map(x => '<div class="dy"><p>' + esc(x.text) + '</p><small>' + esc(x.by || 'Alguien') + '</small></div>').join('') : '<p class="small" style="margin:0">¿Qué tal el día? Cada uno puede escribir aquí lo que quiera recordar. Saldrá en el libro del viaje.</p>') +
     '<div class="row"><button class="btn sm" data-book="1"><svg><use href="#i-book"/></svg>Ver el libro del viaje</button></div></div>'; }
 
 /* ---------- libro del viaje ---------- */
 // Portada con la ruta, y cada día con sus paradas, el diario y unas fotos. Se imprime o se guarda en PDF con el navegador,
 // o se descarga como una página .html con las fotos dentro (se abre sin internet).
-const BKCSS = '.bk{background:#fff;color:#0e1430;max-width:820px;margin:0 auto;padding:28px 28px 48px;font:15px/1.5 Barlow,system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
-  '.bk h1{font:700 46px/1.05 "Barlow Condensed",system-ui,sans-serif;color:#2340d8;margin:0}.bk .bkm{color:#596181;margin:4px 0}.bk .bkc{break-after:page;padding-bottom:12px}' +
-  '.bk svg.bkmap{display:block;width:100%;height:auto;background:#f3f5fb;border-radius:12px;margin:18px 0 8px}.bk .bkst{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 0}.bk .bkst b{display:block;font:700 28px/1 "Barlow Condensed",system-ui,sans-serif}' +
-  '.bk .bkd{margin-top:30px}.bk .bkd>h2{font:700 28px/1.1 "Barlow Condensed",system-ui,sans-serif;border-left:6px solid var(--c);padding-left:10px;margin:0 0 2px;break-after:avoid}.bk .bkd>h2 small{display:block;font:400 15px Barlow,system-ui,sans-serif;color:#596181}' +
+const BKCSS = '.bk{background:#fff;color:#1b1746;max-width:820px;margin:0 auto;padding:28px 28px 48px;font:15px/1.5 Mulish,system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.bk h1{font:700 46px/1.05 "Josefin Sans",system-ui,sans-serif;color:#1b1746;margin:0}.bk .bkm{color:#596181;margin:4px 0}.bk .bkc{break-after:page;padding-bottom:12px}' +
+  '.bk svg.bkmap{display:block;width:100%;height:auto;background:#f3f5fb;border-radius:12px;margin:18px 0 8px}.bk .bkst{display:flex;flex-wrap:wrap;gap:6px 22px;margin:10px 0 0}.bk .bkst b{display:block;font:700 28px/1 "Josefin Sans",system-ui,sans-serif}' +
+  '.bk .bkd{margin-top:30px}.bk .bkd>h2{font:700 28px/1.1 "Josefin Sans",system-ui,sans-serif;border-left:6px solid var(--c);padding-left:10px;margin:0 0 2px;break-after:avoid}.bk .bkd>h2 small{display:block;font:400 15px Mulish,system-ui,sans-serif;color:#596181}' +
   '.bk .bks{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:0 10px;padding:4px 0;border-bottom:1px solid #e2e6f1;font-size:14px;break-inside:avoid}.bk .bks b{font-variant-numeric:tabular-nums}.bk .bks span{color:#596181}' +
   '.bk blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--c);background:#f6f7fb;border-radius:0 10px 10px 0;white-space:pre-wrap;break-inside:avoid}.bk blockquote cite{display:block;font-style:normal;color:#596181;font-size:13px;margin-top:4px}' +
   '.bk .bkp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}.bk figure{margin:0;break-inside:avoid}.bk figure img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;display:block;background:#e9ecf3}' +
@@ -1912,7 +1991,7 @@ function routeSvg(t) {
     for (const s of ds) { const [x, y] = P(s); dots += '<circle cx="' + x + '" cy="' + y + '" r="4" fill="#fff" stroke="' + c + '" stroke-width="2"/>';
       if (s.city && !seen.has(s.city) && seen.size < 10) { seen.add(s.city); lab += '<text x="' + (x + 7) + '" y="' + (y - 6) + '">' + esc(s.city) + '</text>'; } }
     prev = ds[ds.length - 1]; }
-  return '<svg class="bkmap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Ruta del viaje">' + g + dots + '<g font-family="Barlow,system-ui,sans-serif" font-size="13" font-weight="600" fill="#0e1430" stroke="#f3f5fb" stroke-width="3" paint-order="stroke">' + lab + '</g></svg>'; }
+  return '<svg class="bkmap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Ruta del viaje">' + g + dots + '<g font-family="Mulish,system-ui,sans-serif" font-size="13" font-weight="600" fill="#0e1430" stroke="#f3f5fb" stroke-width="3" paint-order="stroke">' + lab + '</g></svg>'; }
 const pickN = (a, n) => n === 'all' || a.length <= +n ? a : Array.from({ length: +n }, (_, i) => a[Math.round(i * (a.length - 1) / (+n - 1))]);
 function bookHtml(t, n) {
   const r = range(t), ds = tripDays(t), cs = [...new Set(sortStops(t.stops).map(s => s.city).filter(Boolean))], dyN = (t.diary || []).filter(x => x.text?.trim()).length;
@@ -2014,6 +2093,7 @@ function go(v, push = true) {
   if (!['itinerario', 'lista', 'info', 'album', 'viaje'].includes(v)) v = 'itinerario'; ui.view = v;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.body.classList.toggle('cartel', !!T); if (v !== 'itinerario') toggleBig(false);
   if (push) setHash();
   if (v === 'itinerario') map?.invalidateSize(); // el mapa acaba de hacerse visible: que Leaflet mida su tamaño antes de encuadrar
   render(); if (v === 'itinerario') setTimeout(() => { map?.invalidateSize(); }, 30); }
@@ -2024,7 +2104,7 @@ function render() {
   if (T.got.meta === 'missing') { const id = T.id; LIST = LIST.filter(x => x.id !== id); saveList(); unwatch?.(); T = null; showMissing('missing'); return; }
   if (ui.pendDay && T.got.stops) { const r = range(T); if (r) ui.day = addD(r[0], ui.pendDay - 1); ui.pendDay = 0; }
   if (!ui.dayPicked && T.got.stops) { ui.dayPicked = true; const r = range(T), td = today(); if (r && td >= r[0] && td <= r[1]) ui.day = td; }
-  renderHead();
+  renderHead(); document.body.classList.add('cartel');
   if (ui.view === 'itinerario') {
     renderIti();
     const key = T.id + '|' + (ui.day || '') + '|' + T.stops.filter(s => s.lat != null).length;
@@ -2032,7 +2112,7 @@ function render() {
   else if (ui.view === 'lista') renderLista();
   else if (ui.view === 'album') renderAlbum();
   else if (ui.view === 'info') { if (!document.activeElement?.closest?.('#v-info .fxc')) renderInfo(); }
-  else { renderShare(); renderDl(); if (!document.activeElement?.closest?.('#setF')) renderSettings(); renderTrips(); renderInstall(); renderSpace(); renderAbout(); }
+  else { const x = cab('viaje', 'Viaje'), c = $('#cabV'); if (c._h !== x) { c._h = x; c.innerHTML = x; renderSync(); } renderShare(); renderDl(); if (!document.activeElement?.closest?.('#setF')) renderSettings(); renderTrips(); renderInstall(); renderSpace(); renderAbout(); }
   if (lbList.length && $('#lb').open) { const cur = lbList[lbI]; const nw = T.photos.find(p => p.id === cur?.id); if (nw) lbList[lbI] = nw; }
   spaceCheck(); recMaybe(); setHash(); }
 // Con la app abierta, cada medio minuto (y al volver a ella) se actualiza sola la «hora de salir», sin mover el mapa, y al cambiar
@@ -2044,7 +2124,7 @@ function tick() {
     if (ui.day === dayNow && inTrip(T, td)) { ui.day = td; ui.sel = ui.leg = ui.legOpen = null; $('#listw').scrollTop = 0; }
     dayNow = td; render(); return; }
   if (ui.view !== 'itinerario') return; const nx = nextStop(T), li = leaveInfo(T), k = (nx?.id || '') + begun(nx) + '|' + (li ? li.left : '');
-  if (k !== lvKey) { lvKey = k; if (ui.day) renderDay(); else renderOverview(); if (nx?.id !== nxId) { nxId = nx?.id; drawMap(false); } else drawCard(); } }
+  if (k !== lvKey) { lvKey = k; renderPost(); if (ui.day) renderDay(); else renderOverview(); if (nx?.id !== nxId) { nxId = nx?.id; drawMap(false); } else drawCard(); } }
 setInterval(tick, 30000);
 document.addEventListener('visibilitychange', tick); addEventListener('pageshow', tick);
 
@@ -2054,9 +2134,11 @@ addEventListener('hashchange', () => { const h = readHash(); if (!h) return; if 
 $('#chips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'addStop') return stopForm(null); ui.day = b.dataset.day || null; ui.sel = null; ui.leg = null; render(); $('#listw').scrollTop = 0; });
 document.body.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
+  const ir = e.target.closest('[data-ir]'); if (ir) { const x = $('#' + ir.dataset.ir), w = $('#v-viaje'); if (x.tagName === 'DETAILS') x.open = true; w.scrollTo({ top: w.scrollTop + x.getBoundingClientRect().top - w.getBoundingClientRect().top - $('#irs').offsetHeight - 12, behavior: reduced() ? 'auto' : 'smooth' }); return; }
+  const vm = e.target.closest('[data-map]'); if (vm) return verMapa(vm.dataset.map);
   const dc = e.target.closest('.dcard'); if (dc) { ui.day = dc.dataset.day; ui.sel = null; ui.leg = null; render(); $('#listw').scrollTop = 0; return; }
   const dn = e.target.closest('[data-dnav]'); if (dn) { const ds = tripDays(T), i = ds.indexOf(ui.day) + (+dn.dataset.dnav); if (ds[i]) { ui.day = ds[i]; ui.sel = null; ui.leg = null; render(); $('#listw').scrollTop = 0; } return; }
-  const d = e.target.closest('[data-done]'); if (d) { const s = T.stops.find(x => x.id === d.dataset.done); const v = { ...s, done: !s.done }; put('stops', v); if (v.done) showNextLeg(v); else if (ui.leg?.includes(s.id)) { ui.leg = null; drawMap(false); } return; }
+  const d = e.target.closest('[data-done]'); if (d) { const s = T.stops.find(x => x.id === d.dataset.done); const v = { ...s, done: !s.done }; put('stops', v); if (v.done) showNextLeg(v, !!d.closest('.pase')); else if (ui.leg?.includes(s.id)) { ui.leg = null; drawMap(false); } return; }
   const ed = e.target.closest('[data-edit]'); if (ed) return stopForm(ed.dataset.edit);
   const lm = e.target.closest('[data-legm]'); if (lm) { ui.legOpen = ui.legOpen === lm.dataset.legm ? null : lm.dataset.legm; renderIti(); return; }
   const ls = e.target.closest('[data-legset]'); if (ls && ls.dataset.legset.startsWith('H~')) { const s = T.stops.find(x => x.id === ls.dataset.legset.slice(2)); ui.legOpen = null; if (s && s.retMode !== ls.dataset.mode) put('stops', { ...s, retMode: ls.dataset.mode }); else renderIti(); return; }
@@ -2155,7 +2237,7 @@ $('#docv').addEventListener('close', () => { pdfClean(); $('#dvB').innerHTML = '
 $('#docv').addEventListener('keydown', e => { if (e.key === 'ArrowLeft') dvGo(-1); if (e.key === 'ArrowRight') dvGo(1); });
 $('#dvB').addEventListener('click', e => { if (e.target.closest('[data-dvs]')) return dvShare(); const w = e.target.closest('.dvi'); if (w) w.classList.toggle('z'); });
 $('#dvA').addEventListener('click', async e => { if (e.target.closest('[data-dvs]')) return dvShare(); const zb = e.target.closest('[data-dvz]'); if (zb) return pdfZoom(+zb.dataset.dvz); if (!e.target.closest('#dvD')) return; const d = dv.list[dv.i]; if (!d) return; try { saveFile(fname(d.name) + (d.type === 'application/pdf' ? '.pdf' : '.jpg'), await docBlob(T, d)); } catch { toast('No se pudo descargar'); } });
-$('#mFit').onclick = () => fitMap(); $('#mBig').onclick = () => toggleBig(); $('#pickX').onclick = () => finishPick(null);
+$('#mFit').onclick = () => fitMap(); $('#mBig').onclick = () => toggleBig(false); $('#pickX').onclick = () => finishPick(null);
 const drp = $('#drop');
 drp.addEventListener('dragover', e => { e.preventDefault(); drp.classList.add('ov'); });
 drp.addEventListener('dragleave', () => drp.classList.remove('ov'));

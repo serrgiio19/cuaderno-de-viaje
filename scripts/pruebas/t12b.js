@@ -41,7 +41,8 @@ async function ctxOf(b, cloud) {
     await p.goto('https://app.local/'); await p.waitForTimeout(2500);
     const lv = async () => { const el = p.locator('.stop.nx .lv'); return (await el.count()) ? { c: await el.getAttribute('class'), t: clean(await el.textContent()) } : null; };
     let v = await lv(); console.log('09:40 →', v);
-    ok('hoy, arriba: «Siguiente» con la hora de salir', /Siguiente: 10:30 Palácio da Pena Salid a las/.test(clean(await p.textContent('#iti .note:has(.lv)'))), clean(await p.textContent('#iti')).slice(0, 160));
+    // v29: lo que toca ahora es un billete («Siguiente», trayecto, «Salid a las», hora y sitio), ya no una frase con dos puntos
+    ok('hoy, arriba: «Siguiente» con la hora de salir', /^Siguiente.*Salid a las \d\d:\d\d.*10:30.*Palácio da Pena/.test(clean(await p.textContent('#iti .note:has(.lv)'))), clean(await p.textContent('#iti')).slice(0, 160));
     ok('09:40: «Salid a las…» en la siguiente parada, con el trayecto', v && v.c === 'lv ' && /^Salid a las \d\d:\d\d · \d+ min a pie$/.test(v.t), JSON.stringify(v));
     const go = v && v.t.match(/(\d\d):(\d\d)/); const goM = go ? +go[1] * 60 + +go[2] : 0;
     await p.screenshot({ path: path.join(OUT, '1-salid-a-las.png') });
@@ -57,7 +58,7 @@ async function ctxOf(b, cloud) {
     ok('la tarjeta del mapa también lo dice', /llegaréis unos 12 min tarde/.test(await p.textContent('#mCard')), clean(await p.textContent('#mCard')));
     await p.screenshot({ path: path.join(OUT, '3-tarde.png') });
     await p.click('.chip[data-day=""]'); await p.waitForTimeout(400);
-    ok('en el resumen, el aviso «Siguiente» lleva la hora de salir', /Siguiente:.*Teníais que salir/.test(clean(await p.textContent('#iti'))));
+    ok('en el resumen, el aviso «Siguiente» lleva la hora de salir', /Siguiente.*Teníais que salir a las \d\d:\d\d.*Llegaréis unos 12 min tarde.*Palácio da Pena/.test(clean(await p.textContent('#iti'))));
     await p.click('.dcard >> nth=1'); await p.waitForTimeout(300);
     ok('otro día: no hay hora de salir en sus paradas', await p.locator('.stop .lv').count() === 0);
     await p.emulateMedia({ colorScheme: 'dark' }); await p.click('.chip.today'); await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, '4-tarde-oscuro.png') });

@@ -2,6 +2,18 @@
 
 Lo que cambia en cada versión, en términos de la app. La versión es el número de la caché en `sw.js` (`cdv-shell-vN`).
 
+## Versión 29
+
+Aspecto nuevo, como un cartel de viajes impreso. No se quita ninguna función y los viajes guardados no cambian.
+
+- **Itinerario:** arriba, un paisaje dibujado según lo que visitáis ese día (14 paisajes, cada uno de día y de noche). Las paradas van en franjas de color según la hora. Lo que toca ahora es un billete grande con la hora de salir, la de llegar, «Cómo llegar» y «Hecho».
+- **Mapa (en el móvil):** se abre a pantalla completa con el botón «Mapa», y con «Volver al día» sigues donde estabas. Al tocar una parada salen «Cómo llegar» y «Mapa».
+- **Lista:** ya de viaje, si lo de «Antes de salir» está hecho, va primero «Durante el viaje».
+- **Info:** el teléfono de emergencias, lo primero y en grande.
+- **Álbum:** las fotos quedan más arriba; «Libro del viaje» y «Descargar todas» pasan al final.
+- **Viaje:** botones arriba para ir directo a cada apartado. La ayuda del Excel y «Acerca de la app» van plegadas.
+- **Privacidad:** las letras vienen con la app y ya no se piden a Google. Se ven igual sin conexión.
+
 ## Versión 28
 
 - **«Preparar mi Excel»** (en Viaje, sustituye a «Descargar plantilla Excel»): dices desde dónde salís, cómo vais, qué días y a qué ciudades, y te descargas un Excel con todos los días puestos. Trae la ida, la vuelta, el traslado y el alojamiento cuando cambiáis de ciudad, y huecos para mañana, comida, tarde y cena.
